@@ -128,6 +128,25 @@ jobs:
             echo "TAGS_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # The zip (and the image) ship the tree of the checked out tag, so every
+      # version marker in it must already declare that version. The rules live in
+      # ivancarlosti/.github: a mismatch fails the build instead of publishing a
+      # mislabelled artifact. See docs/release-pipeline.md there.
+      - name: ✅ Verify version markers match the tag
+        if: steps.rebuild.outputs.proceed == 'true'
+        run: |
+          node --version
+          if [ "$GITHUB_REPOSITORY" = "ivancarlosti/.github" ]; then
+            STAMP="semantic-release/stamp-version.mjs"   # this repository hosts it
+          else
+            git clone --quiet --depth 1 --filter=blob:none --sparse \
+              "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/ivancarlosti/.github.git" \
+              "$RUNNER_TEMP/shared-release-config"
+            git -C "$RUNNER_TEMP/shared-release-config" sparse-checkout set semantic-release
+            STAMP="$RUNNER_TEMP/shared-release-config/semantic-release/stamp-version.mjs"
+          fi
+          node "$STAMP" --check "${{ steps.version.outputs.tag }}"
+
       - name: 📦 Create ZIP package
         if: steps.rebuild.outputs.proceed == 'true' && github.event_name != 'schedule'
         run: |
