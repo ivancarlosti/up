@@ -658,6 +658,13 @@ curl -s -b c2.txt localhost:3002/api/cluster/sync/status | python3 -m json.tool 
 > build with no outbox, and without that pass the peer would read an empty manifest
 > and never pull anything. The same pass runs on demand from Admin → Cluster
 > (`POST /api/cluster/sync/publish`).
+>
+> A **third** node only has to join the primary: the members a node does not know
+> arrive on the ping of a peer that knows them
+> ([clustering-modes.md](clustering-modes.md) §9.1), so the older nodes do not have
+> to be re-joined one by one. The line `learned a cluster node from a peer` in the
+> log of the node that learned it is the proof; removing a node is remembered per
+> node, so a deliberate removal is not taught back.
 
 ```bash
 cd web && npm run build
@@ -704,6 +711,7 @@ PY
 | `[GIN-debug] Running in "debug" mode` despite `LOG_LEVEL=info` | Up switches gin to release only after the database is up, while the bootstrap engine is created earlier. Set `GIN_MODE=release` in `docker/.env` (compose) or export it in the shell; gin reads it from the process environment before the config loader runs |
 | `record not found` in the log | only expected when the missing row matters; the normal "does it exist yet?" lookups are silenced through `IgnoreRecordNotFoundError` (`internal/database/database.go`) |
 | A federated peer has no monitors (or no groups, pages, channels) although this node has them | the peer is enumerated from `sync_objects`: on THIS node `SELECT entity, COUNT(*) FROM sync_objects GROUP BY entity`. A row that was never published is invisible to the manifest, so the two checksums agree and the peer never pulls. The boot step `sync_publish` publishes them (its duration is in the `boot completed` timings); on a running node use **Admin → Cluster → Publish existing configuration** (`POST /api/cluster/sync/publish`) instead of restarting, and check the peer fills within a minute |
+| A federated node lists **fewer nodes** than the cluster has (typically the one added last is missing on the node added before it) | the registry is learned by joining, and the ping teaches a new member (§9.1 of `clustering-modes.md`): `SELECT node_id, api_url, status FROM nodes` on each node, and the log line `learned a cluster node from a peer`. If the row never appears, nothing this node can reach knows the member either — join it again on the node that is missing it (**Admin → Cluster → Join**, primary URL + the primary's private key), which re-mirrors the primary's current registry. A removal is remembered per node (`sync_forgotten_nodes`), so a node taken out on purpose does not come back; joining clears it |
 | `web/dist` placeholder still shown | run `npm run build` then rebuild the Go binary (the assets are embedded) |
 | First start after an upgrade is slow | the full 30 day rollup rebuild runs in the background once the API serves (`maintenance: "rollups"` in `/api/boot`, `deferred heartbeat rollup rebuild finished` in the log). The window statistics fill in as it goes |
 

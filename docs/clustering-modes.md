@@ -336,6 +336,63 @@ Recovery is what the settle time is for: restarting a peer resets its
 `online_since`, so it is not settled for another `CLUSTER_LEADER_SETTLE_SECONDS`,
 while a peer that never went down keeps its original `online_since` untouched.
 
+### 9.1 Membership travels on the ping (the registry is gossip, not configuration)
+
+The registry is learned **once**, by joining: `POST /api/cluster/join` mirrors the
+primary's status payload, and `RegisterNode` stores the joiner in the primary's own
+registry only (§22.18). Nothing else ever refreshes it, so a node added **after**
+another node joined stays invisible to it — not pinged, not pulled from, not
+counted as a voter, not even listed in the peer table. A three node cluster where
+`us01` joined before `br02` looks like this:
+
+| Node | Nodes it knows |
+|---|---|
+| `br01` (the primary) | `br01`, `us01`, `br02` — it received both joins |
+| `br02` (joined last) | `br01`, `us01`, `br02` — it mirrored the primary's *current* registry |
+| `us01` (joined second) | `br01`, `us01` — **it mirrored the registry as it was when it joined** |
+
+`br02`'s signed requests reach `us01` and are accepted, but `notePeerSeen` is an
+`UPDATE` and no row exists, so nothing changes; `SyncService.RequestPull` refuses
+`br02` as an unknown peer, so `CLUSTER_SYNC_PUSH` cannot compensate. The result is
+a *silent* partition: two healthy dashboards, two different answers about the
+same monitor, two different `QUORUM` denominators.
+
+The ping carries the answer now. `GET /api/cluster/sync/ping` includes
+`nodes` (`RegistryNode`: `node_id`, `node_name`, `api_url`), and a successful,
+**compatible** ping (`status=online`, so a protocol or mode mismatch teaches
+nothing) inserts the members this node does not know yet:
+
+- **insert only** (`ON CONFLICT DO NOTHING` on `nodes` *and* `sync_peers`): a peer
+  may never re-point the URL of a node this node already has, or any peer could
+  redirect the synchronisation of the whole cluster;
+- the URL goes through the **same validator as the join** (`clusterPrimaryURL`), so
+  it cannot be `gopher://`, carry credentials or point at a relay; a URL longer
+  than the column is refused instead of truncated;
+- the node's own id, an id already registered and an id this node **removed** are
+  skipped; duplicates inside one registry collapse; the whole thing is capped at
+  128 members per answer;
+- a learned node is stored `offline`/`unknown` and becomes `online` only when it
+  answers a signed ping **itself**, which needs the cluster key: a peer cannot make
+  this node trust a host that is not part of the cluster.
+
+The field is additive and does **not** bump `ProtocolVersion`: an older peer ignores
+it and keeps its join-time view, an older build simply teaches nothing. Learning is
+logged once per node (`learned a cluster node from a peer`) and publishes
+`cluster.nodes`, so **Admin → Cluster** fills in without a reload.
+
+A removal has to survive this, or the next ping would undo it: `Leave` /
+`RemoveNode` writes a **local** tombstone (`sync_forgotten_nodes`) that the merge
+refuses to teach back, and only the operator-driven handshake (`RegisterNode` for
+the joiner, `Join` for the mirrored nodes) clears it. That is what keeps "removed"
+and "never seen" apart (§19 D12).
+
+**Known limitation:** a node reachable in **one direction only** (it receives
+signed requests but cannot ping) is still blind to the members it never joined
+through — the merge only runs where an outbound ping succeeds. Closing that needs
+the caller's `api_url` inside the signature input, a protocol version bump,
+deliberately not smuggled into this change; until then such a node is added by
+joining.
+
 Observed on a two node lab (one shared database, `CLUSTER_PEER_API=true`):
 
 - both nodes reported the other `online` with `peer_version=dev` and
@@ -371,6 +428,7 @@ Observed on a two node lab (one shared database, `CLUSTER_PEER_API=true`):
 | `settings` | opt-in | whitelist only (app name, default locale, default theme); the cluster key is exchanged at join |
 | `session_secret` | opt-in | without it a login is valid on one dashboard only (decision **D4**) |
 | `api_tokens`, `ip_rules`, per-node rate limits | never | security configuration stays a per-node concern |
+| `nodes` | never (learned, §9.1) | the registry is per node by design (§20.8). A node learns a new member from the ping of a peer that already knows it, insert-only and never over an existing row, so no shared table is needed and no peer can re-point another node |
 
 The status page subscriber is a normal federated entity with a deterministic uuid
 (`StatusPageSubscriberUUID(pageUuid, lower(email))`). Any node may accept a
@@ -676,6 +734,7 @@ suite:
 | **D9** | Notification ownership stickiness | per-monitor / per-bucket | **per-monitor** — implied by D3, and it removes the wall-clock dependency entirely |
 | **D10** | "No third-party component" | hard requirement / negotiable | **hard**: D3 keeps federated mode broker-free. A shared Redis/etcd lock would make the election trivial and correct, so revisit this decision before accepting duplicates instead |
 | **D11** | Node selection for probing | `all` / `primary` / `node` / + subset / + labels | **subset in v1**: `run_on=some` + `run_on_nodes` (comma separated, like `tags`), with `node_id` and `run_on=node` untouched for compatibility. Labels are the follow-up once the member view carries them |
+| **D12** | Durable removal while the membership is learned from pings | no memory / a **local** tombstone / a synchronised tombstone | **local tombstone** (`sync_forgotten_nodes`, §9.1 and §22.20): without it the next ping teaches a removed node back within one cycle. It stays local because another node's removal says nothing about this node's membership, and a synchronised tombstone would need its own conflict rules for a table that is per node by design. Cleared only by the join handshake |
 
 ## 20. Migration and compatibility
 
@@ -766,6 +825,12 @@ UI shows all of it in **Admin → Cluster**.
   that disagree are *divergence* rather than lag. Both are invisible when the only
   thing on screen is "online / offline", because a peer stays online while nothing
   flows.
+- The table fills by itself. A member this node never joined through arrives from
+  the registry a peer publishes on its ping (§9.1): the row appears in
+  **Registered nodes** within one ping cycle, then turns `online` on its own first
+  signed answer. The symptom to look for is the opposite one — a node that keeps
+  the table at two entries while the cluster has three, which means nothing
+  reachable outbound knows the third one either.
 - The summary reports the waiting references (and how many have been given up on),
   the merge conflicts, the unapplied changes (and how many were skipped), and the
   visibility split `quorum_reachable / quorum_known` with the settled count — the
@@ -931,6 +996,26 @@ nodes ran with two databases throughout.
     the caveat; the merge rules already break ties with `origin_node_id`, so it is
     the natural shape, but it means putting the sender's node id in the settings
     payload — a protocol change, deliberately not smuggled into this phase.
+20. **The membership is learned from a peer's ping, not only from the join.** §5 and
+    §22.18 describe a registry filled by `POST /api/cluster/join`, which is exactly
+    one direction of one handshake: the joiner mirrors the primary, the primary
+    stores the joiner, and no third party hears about it. In a three node cluster the
+    node added second therefore never learns the node added third — it does not ping
+    it, does not pull from it, does not count its vote and does not list it — while
+    the newest node sees everybody, because it mirrored the primary's registry at the
+    only moment it was complete. Both dashboards look healthy and disagree. The ping
+    response now carries the peer's registry (`nodes`, additive, **no**
+    `ProtocolVersion` bump) and the receiver inserts only the members it does not
+    know (§9.1): insert-only, the same URL validator as the join, self and known ids
+    skipped, 128 per answer, and nothing is learned from a peer whose protocol or mode
+    does not match. A learned node stays `offline` until it answers a signed ping
+    itself, so a peer cannot make this node trust a host that is not in the cluster.
+    Because the merge would otherwise undo a removal within one cycle (§9.1), the
+    removal writes a local tombstone (`sync_forgotten_nodes`, D12) that only the join
+    handshake clears. Verified in the lab by adding a third node with no re-join on
+    the second: `learned a cluster node from a peer` once, the row `online` on the
+    next ping, and the peer table, the vote count and the pull from it all present
+    without touching either of the other nodes.
 
 ## 23. Exit criteria: what has been verified
 

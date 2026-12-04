@@ -86,6 +86,23 @@ type SyncPeer struct {
 	UpdatedAt      time.Time  `json:"updated_at"`
 }
 
+// SyncForgottenNode is a node this node removed from its own registry.
+//
+// The membership is learned from a peer's ping (docs/clustering-modes.md §9), so
+// without a memory of the removal the next ping from any peer would re-teach the
+// node that was just removed: "Remove node" would be undone inside one cycle and
+// an operator would have no way to take a node out of the cluster. Only the
+// operator-driven handshake (`POST /api/cluster/join`) clears the row, which is
+// what keeps "removed" and "never seen" apart.
+//
+// It is local on purpose: another node's removal says nothing about this node's
+// membership, and a synchronised tombstone would need its own conflict rules for
+// a table that is per node by design (§20.8).
+type SyncForgottenNode struct {
+	NodeID      string    `gorm:"primaryKey;size:64" json:"node_id"`
+	ForgottenAt time.Time `gorm:"not null" json:"forgotten_at"`
+}
+
 // Settled reports whether the peer has been continuously online for at least
 // settle. A peer that never answered, or whose last exchange failed, is never
 // settled.

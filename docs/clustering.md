@@ -104,7 +104,20 @@ the operator did not name.
 
 `POST /api/cluster/leave` with `{"node_id":"up-node-2"}` (empty body = the node
 running the request). If the leaving node was the primary, the oldest remaining
-node is promoted automatically.
+node is promoted automatically. The removal is remembered locally
+(`sync_forgotten_nodes`), so in federated mode a peer's registry cannot teach the
+node back — joining is the only way back in
+([clustering-modes.md](clustering-modes.md) §9.1).
+
+### How a node learns about the others
+
+The join fills the registry in both directions, but it only tells the two nodes
+involved. A **third** node joining later is therefore invisible to the node added
+before it, which is why the federated ping carries the sender's registry: a member
+a node does not know is inserted (never overwritten) and confirmed on its own first
+signed answer. A node added to a federated cluster only has to join the primary;
+see [clustering-modes.md](clustering-modes.md) §9.1 for the rules and the one
+remaining limitation (a node reachable in one direction only).
 
 ### Exactly one primary
 

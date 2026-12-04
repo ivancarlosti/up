@@ -156,6 +156,12 @@ func (s *ClusterService) Join(ctx context.Context, req JoinRequest) (*JoinRespon
 			if err := s.EnsurePeerRow(ctx, node.NodeID, node.Name, node.APIURL); err != nil {
 				s.log.Warn("could not register the peer row", "node_id", node.NodeID, "error", err)
 			}
+			// Joining is the operator saying "this node belongs": a tombstone left by
+			// an earlier removal must not keep it out (§22.20).
+			if err := s.rememberNode(ctx, node.NodeID); err != nil {
+				s.log.Warn("could not clear the removal of a mirrored node",
+					"node_id", node.NodeID, "error", err)
+			}
 		}
 	} else {
 		// Fall back to the URL the operator typed.

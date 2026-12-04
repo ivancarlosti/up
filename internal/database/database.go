@@ -185,6 +185,10 @@ func MigrationModels() []any {
 		&models.Node{},
 		&models.ClusterSettings{},
 		&models.SyncPeer{},
+		// The nodes THIS node removed from its own registry: the membership is
+		// learned from a peer's ping (§9), so the removal needs a memory or the
+		// next ping teaches the node back.
+		&models.SyncForgottenNode{},
 		// Synchronisation (docs/clustering-modes.md, phase 2).
 		&models.SyncOutbox{},
 		&models.SyncObject{},

@@ -44,6 +44,14 @@ func (h *Container) syncNow(c *gin.Context) {
 // deliberately small: the peer uses it for liveness, for the settle time and to
 // detect a protocol or mode mismatch.
 func (h *Container) syncPing(c *gin.Context) {
+	// The registry travels with the ping: it is what lets a node that joined
+	// before the newest member learn it without a manual re-join
+	// (docs/clustering-modes.md §9). Nil-safe, because the handler must answer
+	// even on a node where the cluster service was not wired.
+	var nodes []services.RegistryNode
+	if h.Cluster != nil {
+		nodes = h.Cluster.RegistryView(c.Request.Context())
+	}
 	api.OK(c, services.PingResponse{
 		NodeID:          h.Cfg.NodeID,
 		NodeName:        h.Cfg.NodeName,
@@ -54,6 +62,7 @@ func (h *Container) syncPing(c *gin.Context) {
 		ClusterEnabled:  h.Cfg.ClusterEnabled,
 		UptimeSeconds:   int64(time.Since(processStartedAt).Seconds()),
 		ServerTime:      time.Now().UTC(),
+		Nodes:           nodes,
 	})
 }
 

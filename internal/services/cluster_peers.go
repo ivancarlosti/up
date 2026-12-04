@@ -30,7 +30,21 @@ const (
 	// peerMaxResponseBytes caps what we read from a peer, so a wrong or hostile
 	// endpoint cannot make the node buffer an unbounded answer.
 	peerMaxResponseBytes = 1 << 20 // 1 MiB
+	// peerMaxRegistryNodes caps how many members a peer's registry may carry and
+	// how many of them one ping may teach. A cluster is tens of nodes, never
+	// thousands, so the bound is only there to keep a wrong or hostile answer
+	// from turning into unbounded work.
+	peerMaxRegistryNodes = 128
 )
+
+// RegistryNode is one member of a peer's registry, as carried by the ping
+// response (PingResponse.Nodes). It carries only what the receiver needs to
+// reach the member: the identity, the display name and the URL.
+type RegistryNode struct {
+	NodeID   string `json:"node_id"`
+	NodeName string `json:"node_name"`
+	APIURL   string `json:"api_url"`
+}
 
 // PingResponse is the payload of GET /api/cluster/sync/ping: who the peer is and
 // which protocol it speaks. Per entity counts arrive with the manifest endpoint
@@ -45,6 +59,14 @@ type PingResponse struct {
 	ClusterEnabled  bool      `json:"cluster_enabled"`
 	UptimeSeconds   int64     `json:"uptime_seconds"`
 	ServerTime      time.Time `json:"server_time"`
+	// Nodes is the membership this node knows (itself included), which is how a
+	// node that joined before the newest member learns it without a manual
+	// re-join (docs/clustering-modes.md §9).
+	//
+	// It is additive and does NOT bump ProtocolVersion: an older peer ignores the
+	// field and keeps the join-time view it has, and this node only ever INSERTS
+	// the members it does not know yet.
+	Nodes []RegistryNode `json:"nodes,omitempty"`
 }
 
 // AuthenticatePeer verifies an inbound node to node request and, when it is
@@ -79,10 +101,18 @@ func (s *ClusterService) notePeerSeen(ctx context.Context, nodeID string) {
 		return
 	}
 	now := time.Now().UTC()
-	if err := s.db.WithContext(ctx).Model(&models.Node{}).
+	result := s.db.WithContext(ctx).Model(&models.Node{}).
 		Where("node_id = ?", nodeID).
-		Updates(map[string]any{"last_heartbeat": now, "updated_at": now}).Error; err != nil {
-		s.log.Warn("could not refresh the peer liveness", "peer", nodeID, "error", err)
+		Updates(map[string]any{"last_heartbeat": now, "updated_at": now})
+	if result.Error != nil {
+		s.log.Warn("could not refresh the peer liveness", "peer", nodeID, "error", result.Error)
+	} else if result.RowsAffected == 0 {
+		// A correctly signed request from a node this node does not have in its
+		// registry: it is not pinged, not pulled from and not counted as a voter.
+		// The ping teaches it when THIS node can reach it (§9); a line that repeats
+		// every cycle is the signature of a node reachable in one direction only,
+		// which still needs a join to be added.
+		s.log.Debug("a peer this node does not know contacted it", "peer", nodeID)
 	}
 	if err := s.db.WithContext(ctx).Model(&models.SyncPeer{}).
 		Where("peer_node_id = ?", nodeID).
@@ -108,6 +138,195 @@ func (s *ClusterService) EnsurePeerRow(ctx context.Context, nodeID, name, apiURL
 		Columns:   []clause.Column{{Name: "peer_node_id"}},
 		DoUpdates: clause.AssignmentColumns([]string{"peer_name", "peer_api_url", "updated_at"}),
 	}).Create(&row).Error
+}
+
+// learnPeers stores the members a peer reported that this node does not know yet.
+//
+// Insert only, never update: a peer may not re-point the URL of a node this node
+// already has (that would let any peer redirect the synchronisation of the whole
+// cluster), and the node it teaches is only trusted after it answers a signed
+// ping itself — which needs the cluster key.
+func (s *ClusterService) learnPeers(ctx context.Context, entries []RegistryNode) {
+	if len(entries) == 0 {
+		return
+	}
+	known, err := s.knownNodeIDs(ctx, entries)
+	if err != nil {
+		s.log.Warn("could not read the local registry", "error", err)
+		return
+	}
+	learned := 0
+	for _, node := range registryToLearn(s.cfg.NodeID, entries, known) {
+		created, err := s.insertLearnedNode(ctx, node)
+		if err != nil {
+			s.log.Warn("could not store a node learned from a peer",
+				"node_id", node.NodeID, "error", err)
+			continue
+		}
+		if !created {
+			continue
+		}
+		learned++
+		s.log.Info("learned a cluster node from a peer",
+			"node_id", node.NodeID, "name", node.NodeName, "api_url", node.APIURL)
+	}
+	if learned > 0 {
+		// The admin view and the vote aggregation read the registry: it changed.
+		s.publish("cluster.nodes", nil)
+	}
+}
+
+// knownNodeIDs answers "leave this node alone" for the members of a peer's
+// registry: the ones registered here, plus the ones removed here.
+func (s *ClusterService) knownNodeIDs(ctx context.Context, entries []RegistryNode) (map[string]bool, error) {
+	ids := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if nodeID := strings.TrimSpace(entry.NodeID); nodeID != "" {
+			ids = append(ids, nodeID)
+		}
+	}
+	known := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return known, nil
+	}
+	var registered []string
+	if err := s.db.WithContext(ctx).Model(&models.Node{}).
+		Where("node_id IN ?", ids).Pluck("node_id", &registered).Error; err != nil {
+		return nil, err
+	}
+	for _, nodeID := range registered {
+		known[nodeID] = true
+	}
+	var forgotten []string
+	if err := s.db.WithContext(ctx).Model(&models.SyncForgottenNode{}).
+		Where("node_id IN ?", ids).Pluck("node_id", &forgotten).Error; err != nil {
+		return nil, err
+	}
+	for _, nodeID := range forgotten {
+		known[nodeID] = true
+	}
+	return known, nil
+}
+
+// insertLearnedNode stores one learned member: the registry row and the peer row
+// the ping loop walks. Both are insert-only, so a race between two peers teaching
+// the same node leaves the first answer untouched.
+func (s *ClusterService) insertLearnedNode(ctx context.Context, node RegistryNode) (bool, error) {
+	now := time.Now().UTC()
+	row := models.Node{
+		NodeID:    node.NodeID,
+		Name:      node.NodeName,
+		APIURL:    node.APIURL,
+		Status:    models.NodeStatusOffline,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if result := s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).Create(&row); result.Error != nil {
+		return false, result.Error
+	} else if result.RowsAffected == 0 {
+		// A peer taught the same node at the same instant: the first answer stands
+		// and there is nothing to announce.
+		return false, nil
+	}
+	peer := models.SyncPeer{
+		PeerNodeID: node.NodeID,
+		PeerName:   node.NodeName,
+		PeerAPIURL: node.APIURL,
+		Status:     models.PeerStatusUnknown,
+		UpdatedAt:  now,
+	}
+	if err := s.db.WithContext(ctx).
+		Clauses(clause.OnConflict{DoNothing: true}).Create(&peer).Error; err != nil {
+		return true, err
+	}
+	return true, nil
+}
+
+// forgetNode records that this node removed another one, so a peer's registry
+// cannot teach it back (see models.SyncForgottenNode).
+func (s *ClusterService) forgetNode(ctx context.Context, nodeID string) error {
+	row := models.SyncForgottenNode{NodeID: nodeID, ForgottenAt: time.Now().UTC()}
+	return s.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "node_id"}},
+		DoUpdates: clause.AssignmentColumns([]string{"forgotten_at"}),
+	}).Create(&row).Error
+}
+
+// rememberNode clears the removal tombstone of a node that comes back through the
+// operator-driven handshake (join).
+func (s *ClusterService) rememberNode(ctx context.Context, nodeID string) error {
+	if nodeID == "" {
+		return nil
+	}
+	return s.db.WithContext(ctx).
+		Where("node_id = ?", nodeID).
+		Delete(&models.SyncForgottenNode{}).Error
+}
+
+// RegistryView is the membership this node publishes in its ping answer.
+//
+// In federated mode a node learns the cluster ONCE, by joining: the join mirrors
+// the primary's status payload, and nothing else ever refreshes it. A node added
+// afterwards is therefore invisible to every node that joined before it — not
+// pinged, not pulled from, not counted as a voter, not listed in the peer table —
+// which is a silent partition that looks like a healthy cluster on both
+// dashboards. Publishing the registry on the ping that already runs every 30 s is
+// what closes that gap without a new endpoint and without a protocol bump.
+func (s *ClusterService) RegistryView(ctx context.Context) []RegistryNode {
+	var nodes []models.Node
+	err := s.db.WithContext(ctx).
+		Where("api_url IS NOT NULL AND api_url <> ''").
+		Order("node_id ASC").
+		Limit(peerMaxRegistryNodes).
+		Find(&nodes).Error
+	if err != nil {
+		s.log.Warn("could not build the registry to publish", "error", err)
+		return nil
+	}
+	view := make([]RegistryNode, 0, len(nodes))
+	for _, node := range nodes {
+		view = append(view, RegistryNode{NodeID: node.NodeID, NodeName: node.Name, APIURL: node.APIURL})
+	}
+	return view
+}
+
+// registryToLearn filters a peer's registry down to the members this node should
+// insert: never itself, never a node it already knows, only a URL that passes the
+// same guard as the join, de-duplicated, and capped.
+//
+// "Already knows" carries the registered AND the removed node ids of this node. A
+// removed node must not come back through somebody else's registry, or "Remove
+// node" would be undone by the next ping; the tombstone is what keeps the two
+// apart. Turning an entry down is not an error: an older peer sends nothing, a
+// peer with a stale row sends something unusable, and both are normal.
+func registryToLearn(selfID string, entries []RegistryNode, known map[string]bool) []RegistryNode {
+	out := make([]RegistryNode, 0, len(entries))
+	seen := make(map[string]bool, len(entries))
+	for _, entry := range entries {
+		if len(out) >= peerMaxRegistryNodes {
+			break
+		}
+		nodeID := strings.TrimSpace(entry.NodeID)
+		if nodeID == "" || nodeID == selfID || known[nodeID] || seen[nodeID] {
+			continue
+		}
+		apiURL := strings.TrimRight(strings.TrimSpace(entry.APIURL), "/")
+		// Same grammar as POST /api/cluster/join: the URL comes from a peer, so it
+		// can never be gopher://, carry credentials or point at a relay. A URL
+		// longer than the column is refused instead of truncated, because a
+		// truncated URL silently points somewhere else.
+		if !clusterPrimaryURL.MatchString(apiURL) || len(apiURL) > 255 {
+			continue
+		}
+		seen[nodeID] = true
+		out = append(out, RegistryNode{
+			NodeID:   nodeID,
+			NodeName: clipForColumn(entry.NodeName, 150, nodeID),
+			APIURL:   apiURL,
+		})
+	}
+	return out
 }
 
 // PingPeers performs one signed liveness request per known peer. It runs at boot
@@ -385,6 +604,16 @@ func (s *ClusterService) recordPeerSuccess(ctx context.Context, node models.Node
 			s.log.Info("peer reachable", "peer", node.NodeID, "version", response.Version)
 		}
 	}
+
+	// The peer's registry is how a node added AFTER this one joined becomes visible
+	// here: the membership is otherwise only known from the join handshake (§22.18),
+	// so a node that joined before the newest member would never ping it, pull from
+	// it or count its vote — a silent partition that looks healthy on both
+	// dashboards. Only a compatible peer teaches: a mismatched build is not a source
+	// of truth about the cluster.
+	if status == models.PeerStatusOnline {
+		s.learnPeers(ctx, response.Nodes)
+	}
 }
 
 // recordPeerFailure stores a failed ping.
@@ -442,6 +671,21 @@ func peerURL(base, path string) (string, error) {
 		return "", fmt.Errorf("invalid peer api_url %q: expected http(s)://host[:port][/path]", base)
 	}
 	return trimmed + path, nil
+}
+
+// clipForColumn shortens a value that is about to be written to a column with a
+// fixed size, returning the fallback when there is nothing left. It cuts on runes
+// so the value stays valid UTF-8.
+func clipForColumn(value string, limit int, fallback string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return fallback
+	}
+	runes := []rune(value)
+	if len(runes) > limit {
+		value = string(runes[:limit])
+	}
+	return value
 }
 
 // truncateForLog shortens a message to fit a column or a log line, on rune

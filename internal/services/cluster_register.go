@@ -65,6 +65,12 @@ func (s *ClusterService) RegisterNode(ctx context.Context, req JoinRequest) (*Jo
 		Update("is_primary", false).Error; err != nil {
 		s.log.Warn("could not flag the joined node", "error", err)
 	}
+	// A node that comes back through the handshake is a member again: the removal
+	// tombstone (§22.20) must not outlive it, or this node would refuse to learn it
+	// from a peer's registry for ever.
+	if err := s.rememberNode(ctx, nodeID); err != nil {
+		s.log.Warn("could not clear the removal of the joined node", "node_id", nodeID, "error", err)
+	}
 
 	status, err := s.Status(ctx)
 	if err != nil {

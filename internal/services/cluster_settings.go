@@ -154,6 +154,13 @@ func (s *ClusterService) RemoveNode(ctx context.Context, nodeID string) error {
 	if result.RowsAffected == 0 {
 		return ErrNotFound(i18n.CodeClusterDisabled, "node "+nodeID+" is not part of the cluster")
 	}
+	// Remember the removal. The membership is learned from a peer's ping (§9), so
+	// without a tombstone the next ping from any node still carrying it in its
+	// registry would teach it back inside one cycle, and "Remove node" would look
+	// like it worked while the node kept being polled and its vote kept counting.
+	if err := s.forgetNode(ctx, nodeID); err != nil {
+		s.log.Warn("could not record the node removal", "node_id", nodeID, "error", err)
+	}
 	s.log.Info("node removed from the cluster", "node_id", nodeID)
 	s.publish("cluster.nodes", nil)
 	return nil
