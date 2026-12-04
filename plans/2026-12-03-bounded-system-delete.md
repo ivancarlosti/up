@@ -108,11 +108,31 @@ they occupy disk and the retention job's time.
   retention deletes.
 - **Test pitfall** - the purge runs on `s.db`, so the integration test must build
   the service over the scratch transaction to see the seeded rows.
-- **Out of scope** - `SystemService.PurgeHistory` still issues one unbounded
-  `DELETE ... WHERE created_at < ?`; chunking it needs a `created_at`-leading index
-  on both history tables (the existing indexes lead with the owner id), which is a
-  separate, migration-bearing change. Peer-applied deletes stay in one transaction
-  by design.
+- **Out of scope** - peer-applied deletes stay in one transaction by design.
+- **Two more indexes on the history tables** - the date-only index every retention
+  purge needs is one more B-tree to maintain on insert. It is the price of a bounded
+  delete: the alternative is one statement over the whole history every six hours.
+
+## Follow-up (same work, second commit)
+
+The unbounded purge the first commit left behind is closed here, because it carries
+exactly the failure mode of the delete it replaced: `SystemService.PurgeHistory` and
+`LighthouseService.PurgeBefore` each issued one `DELETE` over the whole table.
+
+- `system_metrics`, `system_container_metrics` and `lighthouse_runs` gain a date-only
+  index (`idx_system_metrics_created_at`, `idx_container_metrics_created_at`,
+  `idx_lighthouse_runs_ran_at`) - the reason `heartbeats` already carries
+  `idx_hb_created_at`: the existing indexes lead with the owner id, and a cut-off
+  that filters by date alone cannot use them.
+- Both purges go through `deleteInChunks(..., purgeChunk, ...)`, so the first pass
+  over a history that was never pruned is a series of short statements instead of
+  one long lock, and an interrupted pass resumes where the next one finds the rows.
+- `TestRetentionPurgeLive` (opt-in, `UP_SCRATCH_DSN`) seeds more than one chunk in
+  each of the three tables and asserts the exact number deleted, that everything
+  inside the window survives and that a second pass deletes nothing.
+- `AutoMigrate` adds the indexes on an existing installation with an online
+  `ALTER TABLE ... ADD INDEX`; `docs/database.md` §5 and
+  `docs/hardware-monitoring.md` §3 say so.
 
 ## Verification
 

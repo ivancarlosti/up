@@ -310,11 +310,17 @@ func (l *MonitorLighthouse) Info() *LighthouseResult {
 //
 // It keeps the same measurements as MonitorLighthouse plus the identity of the
 // run, so the chart never has to read the current row to label an old point.
+//
+// idx_lighthouse_runs_monitor (monitor_id, ran_at) is the chart and the per
+// monitor cleanup. idx_lighthouse_runs_ran_at is the date-only index the
+// retention purge needs (LighthouseService.PurgeBefore): that statement filters
+// by date across every monitor, and an index that starts with the monitor cannot
+// serve it.
 type LighthouseRun struct {
 	ID        uint `gorm:"primaryKey" json:"id"`
 	MonitorID uint `gorm:"not null;index:idx_lighthouse_runs_monitor,priority:1" json:"monitor_id"`
 	// RanAt is when the API call happened (the chart's x axis).
-	RanAt time.Time `gorm:"not null;index:idx_lighthouse_runs_monitor,priority:2" json:"ran_at"`
+	RanAt time.Time `gorm:"not null;index:idx_lighthouse_runs_monitor,priority:2;index:idx_lighthouse_runs_ran_at" json:"ran_at"`
 	// Strategy, Status and Message describe the run itself.
 	Strategy  string `gorm:"size:20" json:"strategy"`
 	Status    string `gorm:"size:20" json:"status"`

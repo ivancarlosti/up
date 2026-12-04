@@ -8,12 +8,20 @@ import "time"
 // this table does not need (the ZFS pools, the per interface counters) is
 // skipped instead of stored as a JSON blob, so a chart is a plain column read.
 // Extra carries the small map shaped leftovers (the temperature sensors) as JSON.
+//
+// The two indexes follow the two shapes of the read. idx_system_metrics_lookup
+// (system_id, created_at) is the chart: one machine over a time range. The
+// retention purge (SystemService.PurgeHistory) and the orphan reaper select by
+// date alone, across every machine, and cannot use an index that starts with the
+// system, so idx_system_metrics_created_at exists for them - the same reason
+// heartbeats carries idx_hb_created_at.
 type SystemMetric struct {
 	ID       uint64 `gorm:"primaryKey" json:"-"`
 	SystemID uint   `gorm:"not null;index:idx_system_metrics_lookup,priority:1" json:"system_id"`
 	// CreatedAt is the sample time (the poll that produced it), indexed with the
-	// system so the range scan of a chart is one index range.
-	CreatedAt time.Time `gorm:"index:idx_system_metrics_lookup,priority:2" json:"created_at"`
+	// system so the range scan of a chart is one index range, and on its own so
+	// the retention does not walk the table.
+	CreatedAt time.Time `gorm:"index:idx_system_metrics_lookup,priority:2;index:idx_system_metrics_created_at" json:"created_at"`
 
 	CPU       float64 `json:"cpu"`
 	MemPct    float64 `json:"mem_pct"`
@@ -76,11 +84,17 @@ func (SystemContainer) TableName() string { return "system_containers" }
 
 // SystemContainerMetric is one sample of one container: the history behind the
 // per container charts and the "all containers" page.
+//
+// idx_container_metrics_lookup (system_id, name, created_at) is the per container
+// chart; idx_container_metrics_created_at is the date-only index the retention
+// purge needs, for the same reason idx_system_metrics_created_at exists on the
+// machine series: a scan that filters by date alone cannot use an index whose
+// first column is the system.
 type SystemContainerMetric struct {
 	ID        uint64    `gorm:"primaryKey" json:"-"`
 	SystemID  uint      `gorm:"not null;index:idx_container_metrics_lookup,priority:1" json:"system_id"`
 	Name      string    `gorm:"size:150;not null;index:idx_container_metrics_lookup,priority:2" json:"name"`
-	CreatedAt time.Time `gorm:"index:idx_container_metrics_lookup,priority:3" json:"created_at"`
+	CreatedAt time.Time `gorm:"index:idx_container_metrics_lookup,priority:3;index:idx_container_metrics_created_at" json:"created_at"`
 
 	CPU     float64 `json:"cpu"`
 	MemMB   float64 `json:"mem_mb"`

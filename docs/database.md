@@ -998,10 +998,11 @@ behind them. The HTTP client gave up at the driver's 30 s `readTimeout` and the
 operator saw a 500 while the server kept deleting; the API now answers in
 milliseconds. Nothing ties the two phases together (the schema declares no foreign
 keys), and the purge is resumable: a row that survives a crash belongs to a monitor
-id nobody references, and the retention policy collects it like any other old row.
-A delete pulled from a peer (`sync_apply.go`) still removes everything in one
-transaction, cursor included, because the sync cursor must advance atomically with
-the change — no HTTP client is waiting for it.
+id nobody references, and the orphan reaper collects it at the next maintenance pass
+(see *Orphans of an interrupted deletion* below), without waiting for the retention
+cut-off. A delete pulled from a peer (`sync_apply.go`) still removes everything in
+one transaction, cursor included, because the sync cursor must advance atomically
+with the change — no HTTP client is waiting for it.
 
 **Deleting a system** (`internal/services/system_write.go`) is the same two phases
 with a heavier tail:
@@ -1056,13 +1057,39 @@ index-only scan per table that deletes nothing. An **empty** parent table means
 every history row is an orphan, which is exactly how the rows of a deleted entity
 are collected when the retention is `0`.
 
+**Hardware retention** (`settings.system_retention_days`, executed by the same boot
++ every 6 h pass; the live value defaults to 30 days, `0` = keep forever):
+
+```sql
+DELETE FROM system_metrics           WHERE created_at < ? LIMIT 5000;  -- repeated
+DELETE FROM system_container_metrics WHERE created_at < ? LIMIT 5000;  -- repeated
+```
+
+Both cut-offs filter by date alone, across every machine, which is the one shape
+the chart indexes cannot serve - `idx_system_metrics_lookup` and
+`idx_container_metrics_lookup` both start with `system_id`. Each table therefore
+carries a date-only index (`idx_system_metrics_created_at`,
+`idx_container_metrics_created_at`), for the same reason `heartbeats` carries
+`idx_hb_created_at`; `AutoMigrate` adds them on an existing installation with an
+online `ALTER TABLE ... ADD INDEX`, which keeps the writes flowing but reads the
+whole table once. The container snapshots (`system_containers`) and the SMART
+report (`system_smart`) are never pruned: they are the latest observation, not
+history.
+
 **Web performance retention** (`settings.lighthouse_retention_days`, executed by
 the same boot + every 6 h pass; `LIGHTHOUSE_RETENTION_DAYS` is the fallback and
 the live value defaults to 30 days, `0` = keep forever):
 
 ```sql
-DELETE FROM lighthouse_runs WHERE ran_at < ?;
+DELETE FROM lighthouse_runs WHERE ran_at < ? LIMIT 5000;  -- repeated
 ```
+
+The cut-off filters by date across every monitor, so it is the one shape
+`idx_lighthouse_runs_monitor` (monitor_id, ran_at) cannot serve: the table carries
+`idx_lighthouse_runs_ran_at` for it, and `AutoMigrate` adds it to an existing
+installation with an online `ALTER TABLE ... ADD INDEX` - the writes keep flowing
+while it runs, but the table is read once, so expect the first boot after the
+upgrade to wait for it on a large history.
 
 Only the run history is deleted: the current observation of a monitor
 (`monitor_lighthouses`) is a state, not a history, and it is removed with the

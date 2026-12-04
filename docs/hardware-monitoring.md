@@ -119,9 +119,13 @@ and never erases what a previous sample knew. It is an observation, not
 configuration, so it does not travel between peers (see §4).
 
 History is pruned by the housekeeping loop (every 6 h) with
-`system_retention_days` (default 30 days, `0` = never purge, Admin > Settings).
-The container snapshots and the SMART report are never pruned: they are the latest
-observation, not history.
+`system_retention_days` (default 30 days, `0` = never purge, Admin > Settings). The
+samples are deleted in chunks of 5 000 rows, so the first pass of a deployment that
+had the retention off for a while does not hold one lock over the whole history;
+each table carries a date-only index (`idx_system_metrics_created_at`,
+`idx_container_metrics_created_at`) for that statement, which filters by date
+across every machine. The container snapshots and the SMART report are never
+pruned: they are the latest observation, not history. See `docs/database.md` §5.
 
 ## 4. Ownership, failover and clusters
 
@@ -369,7 +373,7 @@ docker run --rm -d --name up-verify -p 127.0.0.1:3307:3306 \
 # boot the server once against it, so the schema exists
 export UP_SCRATCH_DSN='up:verify@tcp(127.0.0.1:3307)/up?charset=utf8mb4&parseTime=true&loc=UTC'
 go test ./internal/services/ -run TestSystemLeaseLive -v
-go test ./internal/services/ -run 'TestSystemDeleteLive|TestOrphanHistoryLive' -v
+go test ./internal/services/ -run 'TestSystemDeleteLive|TestOrphanHistoryLive|TestRetentionPurgeLive' -v
 go test ./internal/handlers/ -run TestAgentEndToEnd -v
 docker rm -f up-verify
 ```
@@ -381,6 +385,9 @@ deletion of a machine: the configuration leaves when the request returns, the
 samples follow in more than one chunk in the background, another machine keeps its
 rows, the peer path deletes everything in one transaction, and the maintenance
 reaper collects the history of an id that no longer exists - and only that.
+`TestRetentionPurgeLive` seeds more than one chunk of expired samples in each of the
+three history tables the retention prunes and asserts the exact number deleted, that
+the rows inside the window survive and that a second pass deletes nothing.
 `TestAgentEndToEnd` drives the whole chain: a simulated agent
 opens the WebSocket, authenticates with the token and the host key, answers a
 sample, and the assertions read the stored history, the containers and the SMART

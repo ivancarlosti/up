@@ -59,12 +59,18 @@ func (s *LighthouseService) Purge(ctx context.Context) (int64, error) {
 
 // PurgeBefore deletes the runs older than the cut-off (the explicit purge of the
 // admin page uses the same door).
+//
+// It deletes in chunks of purgeChunk rows, like every other purge over a table
+// that grows with time: the first pass of a deployment that never pruned - or the
+// first one after a retention that was 0 for a year - has the whole table to drop,
+// and a single DELETE over it holds one lock for the whole statement. A chunk
+// holds it for milliseconds, and a pass interrupted halfway resumes on the next.
 func (s *LighthouseService) PurgeBefore(ctx context.Context, before time.Time) (int64, error) {
-	result := s.db.WithContext(ctx).Where("ran_at < ?", before).Delete(&models.LighthouseRun{})
-	if result.Error != nil {
-		return 0, ErrInternal(result.Error)
+	deleted, err := deleteInChunks(ctx, s.db, &models.LighthouseRun{}, purgeChunk, "ran_at < ?", before)
+	if err != nil {
+		return deleted, ErrInternal(err)
 	}
-	return result.RowsAffected, nil
+	return deleted, nil
 }
 
 // LighthouseStats summarises what the two tables hold: it is what the web

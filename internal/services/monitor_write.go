@@ -402,7 +402,8 @@ func (s *MonitorService) Update(ctx context.Context, monitor *models.Monitor, no
 // transaction outlives a chunk and the statement that timed out is gone. No
 // foreign keys tie the two phases together (the schema has none), and the chunked
 // deletion is resumable: rows that survive a crash belong to a monitor that no
-// longer exists, and the retention policy collects them like any other old row.
+// longer exists, so the orphan reaper collects them at the next maintenance pass
+// (see orphan_history.go), without waiting for the retention cut-off.
 func (s *MonitorService) Delete(ctx context.Context, id uint) error {
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		// The identity and the relations are read BEFORE the cascade: once the rows
@@ -497,8 +498,9 @@ func (s *MonitorService) purgeMonitorHistory(ctx context.Context, id uint) {
 		if err != nil {
 			// Not a failed deletion: the monitor is already gone from every listing.
 			// The rows that are left belong to a monitor id nobody references, and the
-			// retention purge collects them with the rest of the old rows.
-			s.log.Warn("could not finish deleting the history of a deleted monitor: the retention job will collect it",
+			// orphan reaper collects them at the next maintenance pass, without waiting
+			// for the retention cut-off.
+			s.log.Warn("could not finish deleting the history of a deleted monitor: the orphan reaper will collect it",
 				"monitor_id", id, "deleted", deleted, "error", err)
 			return
 		}

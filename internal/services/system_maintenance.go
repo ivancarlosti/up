@@ -23,11 +23,19 @@ func (s *SystemService) SystemRetentionDays() int {
 
 // PurgeHistory deletes the samples outside the retention window.
 //
-// The three history tables are pruned together: a container chart and the machine
+// The two history tables are pruned together: a container chart and the machine
 // chart of the same minute must cover the same period, otherwise the container
 // page shows an "empty" container that actually has data outside the window.
 // The container snapshots (the current state) and the SMART report are never
 // pruned: they are the latest observation, not history.
+//
+// Both are deleted in chunks of purgeChunk rows, like the heartbeat retention and
+// for the same reason: the first pass after an upgrade - or the first one after a
+// deployment that had the retention switched off for a while - has the whole
+// history to drop, and one DELETE over two million container samples holds its
+// locks for minutes while every agent poll and every chart read queues behind it.
+// A chunk is one short statement, and a pass that is interrupted (a restart, a
+// shutdown) resumes where the next one finds the rows.
 func (s *SystemService) PurgeHistory(ctx context.Context) (int64, error) {
 	days := s.SystemRetentionDays()
 	if days <= 0 {
@@ -36,11 +44,11 @@ func (s *SystemService) PurgeHistory(ctx context.Context) (int64, error) {
 	before := time.Now().UTC().AddDate(0, 0, -days)
 	var deleted int64
 	for _, model := range []any{&models.SystemMetric{}, &models.SystemContainerMetric{}} {
-		result := s.db.WithContext(ctx).Where("created_at < ?", before).Delete(model)
-		if result.Error != nil {
-			return deleted, ErrInternal(fmt.Errorf("purging hardware history: %w", result.Error))
+		count, err := deleteInChunks(ctx, s.db, model, purgeChunk, "created_at < ?", before)
+		deleted += count
+		if err != nil {
+			return deleted, ErrInternal(fmt.Errorf("purging hardware history: %w", err))
 		}
-		deleted += result.RowsAffected
 	}
 	if deleted > 0 {
 		s.log.Info("purged hardware history", "rows", deleted, "older_than_days", days)
