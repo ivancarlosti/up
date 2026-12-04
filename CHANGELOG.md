@@ -1,3 +1,10 @@
+# [10.10.0](https://github.com/ivancarlosti/up/compare/v10.9.2...v10.10.0) (2026-12-04)
+
+
+### Features
+
+* **cluster:** add API and UI to move the primary role ([392922f](https://github.com/ivancarlosti/up/commit/392922f0bb52f217960538133940fbab79fb7d3a))
+
 ## [10.9.2](https://github.com/ivancarlosti/up/compare/v10.9.1...v10.9.2) (2026-12-04)
 
 
