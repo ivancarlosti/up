@@ -1,3 +1,10 @@
+# [10.13.0](https://github.com/ivancarlosti/up/compare/v10.12.0...v10.13.0) (2026-12-04)
+
+
+### Features
+
+* **cluster:** learn federated membership from a peer's ping registry ([733a43f](https://github.com/ivancarlosti/up/commit/733a43f9cc72433c0467899b1b5275389efe5c97))
+
 # [10.12.0](https://github.com/ivancarlosti/up/compare/v10.11.0...v10.12.0) (2026-12-04)
 
 
