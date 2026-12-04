@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -107,6 +108,115 @@ func ClaimSelf(ctx context.Context, db *gorm.DB, cfg *config.Config, log *slog.L
 		log.Debug("node liveness refreshed", "node_id", claimed.NodeID)
 	}
 	return &claimed, nil
+}
+
+// SetPrimary moves the primary role to nodeID and returns the promoted row.
+//
+// It is the operator driven counterpart of ClaimSelf. The claim gives the role to
+// the first node that boots and never moves it afterwards, so an installation that
+// ran without clustering (one row, primary) and later changes NODE_ID leaves the
+// role on a row that no longer reports heartbeats: the new row is created as
+// secondary and nothing ever promotes it. Before this function the only path that
+// moved the role was Leave(), which needs the old row to be removed first.
+//
+// The transaction takes the same lock as ClaimSelf, so a promotion cannot race a
+// booting node into two primaries, and it demotes every other row before promoting
+// the target, so an inconsistent table is repaired by the same statement.
+func SetPrimary(ctx context.Context, db *gorm.DB, nodeID string, log *slog.Logger) (*models.Node, error) {
+	nodeID = strings.TrimSpace(nodeID)
+	if nodeID == "" {
+		return nil, fmt.Errorf("setting the primary node: node_id is required")
+	}
+
+	var (
+		promoted models.Node
+		demoted  []string
+		changed  bool
+	)
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPrimaryClaim(ctx, tx); err != nil {
+			return err
+		}
+		var nodes []models.Node
+		if err := tx.WithContext(ctx).Find(&nodes).Error; err != nil {
+			return err
+		}
+		var (
+			target *models.Node
+			demote []models.Node
+		)
+		target, demote, changed = primaryPlan(nodes, nodeID)
+		if target == nil {
+			return gorm.ErrRecordNotFound
+		}
+		promoted = *target
+		if !changed {
+			return nil
+		}
+		for _, node := range demote {
+			demoted = append(demoted, node.NodeID)
+		}
+		now := time.Now().UTC()
+		if len(demote) > 0 {
+			ids := make([]uint, 0, len(demote))
+			for _, node := range demote {
+				ids = append(ids, node.ID)
+			}
+			if err := tx.WithContext(ctx).Model(&models.Node{}).Where("id IN ?", ids).
+				Updates(map[string]any{"is_primary": false, "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.WithContext(ctx).Model(&models.Node{}).Where("id = ?", target.ID).
+			Updates(map[string]any{"is_primary": true, "updated_at": now}).Error; err != nil {
+			return err
+		}
+		promoted.IsPrimary = true
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	// Logged after the commit so a rolled back promotion is never announced.
+	if !changed {
+		log.Debug("primary role already held", "node_id", promoted.NodeID)
+		return &promoted, nil
+	}
+	log.Warn("primary node changed", "node_id", promoted.NodeID,
+		"previous", strings.Join(demoted, ","))
+	return &promoted, nil
+}
+
+// primaryPlan is the pure core of SetPrimary: given every node row and the target
+// id it returns the row to promote (nil when the target is not in the registry),
+// the rows that must lose the role, and whether anything changes at all. Keeping
+// the decision out of the transaction is what makes it testable without a
+// database, exactly like pickPrimary.
+//
+// The target wins over everything else: when it already holds the role the call is
+// a no-op, unless a second row also claims it, in which case that duplicate is the
+// only row demoted. A double click therefore cannot demote the node it just
+// promoted, and an inconsistent table is repaired by the same statement.
+func primaryPlan(nodes []models.Node, targetID string) (promote *models.Node, demote []models.Node, changed bool) {
+	for i := range nodes {
+		node := &nodes[i]
+		if node.NodeID == targetID {
+			promote = node
+			if !node.IsPrimary {
+				changed = true
+			}
+			continue
+		}
+		if node.IsPrimary {
+			demote = append(demote, *node)
+			changed = true
+		}
+	}
+	if promote == nil {
+		return nil, nil, false
+	}
+	return promote, demote, changed
 }
 
 // lockPrimaryClaim serialises every primary claim on the single

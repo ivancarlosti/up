@@ -85,3 +85,93 @@ func TestPickPrimaryKeepsExactlyOne(t *testing.T) {
 		t.Fatalf("kept %d, want 1", len(in)-len(demote))
 	}
 }
+
+// TestPrimaryPlan covers the decision behind SetPrimary, the operator driven
+// counterpart of ClaimSelf. The first case is the reported bug: a node that changed
+// NODE_ID gets a new row as secondary and the ghost keeps the role forever.
+func TestPrimaryPlan(t *testing.T) {
+	node := func(id uint, nodeID string, primary bool) models.Node {
+		return models.Node{ID: id, NodeID: nodeID, IsPrimary: primary}
+	}
+
+	cases := []struct {
+		name       string
+		in         []models.Node
+		target     string
+		wantTarget bool
+		wantChange bool
+		wantDemote []string
+	}{
+		{
+			name:       "the ghost keeps the role until the operator moves it",
+			in:         []models.Node{node(1, "up-node-1", true), node(2, "br01", false)},
+			target:     "br01",
+			wantTarget: true,
+			wantChange: true,
+			wantDemote: []string{"up-node-1"},
+		},
+		{
+			name:       "the node that holds the role is left alone",
+			in:         []models.Node{node(1, "up-node-1", true), node(2, "br01", false)},
+			target:     "up-node-1",
+			wantTarget: true,
+			wantChange: false,
+			wantDemote: nil,
+		},
+		{
+			name:       "a duplicate primary is the only row demoted",
+			in:         []models.Node{node(1, "a", true), node(2, "b", true)},
+			target:     "b",
+			wantTarget: true,
+			wantChange: true,
+			wantDemote: []string{"a"},
+		},
+		{
+			name:       "a table without a primary gets one",
+			in:         []models.Node{node(1, "a", false), node(2, "b", false)},
+			target:     "a",
+			wantTarget: true,
+			wantChange: true,
+			wantDemote: nil,
+		},
+		{
+			name:       "an unknown node is not promoted",
+			in:         []models.Node{node(1, "a", true)},
+			target:     "ghost",
+			wantTarget: false,
+			wantChange: false,
+			wantDemote: nil,
+		},
+		{
+			name:       "an empty registry stays empty",
+			in:         nil,
+			target:     "a",
+			wantTarget: false,
+			wantChange: false,
+			wantDemote: nil,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			promote, demote, changed := primaryPlan(tc.in, tc.target)
+			if (promote != nil) != tc.wantTarget {
+				t.Fatalf("promote = %v, want target found = %v", promote, tc.wantTarget)
+			}
+			if promote != nil && promote.NodeID != tc.target {
+				t.Errorf("promoted %q, want %q", promote.NodeID, tc.target)
+			}
+			if changed != tc.wantChange {
+				t.Errorf("changed = %v, want %v", changed, tc.wantChange)
+			}
+			if len(demote) != len(tc.wantDemote) {
+				t.Fatalf("demoted %d node(s), want %d", len(demote), len(tc.wantDemote))
+			}
+			for i, want := range tc.wantDemote {
+				if demote[i].NodeID != want {
+					t.Errorf("demoted[%d] = %q, want %q", i, demote[i].NodeID, want)
+				}
+			}
+		})
+	}
+}

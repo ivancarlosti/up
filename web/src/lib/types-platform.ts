@@ -100,6 +100,8 @@ export interface ClusterNode {
 
 export interface ClusterStatus {
   enabled: boolean
+  /** CLUSTER_MODE of this node: the role can be moved by hand only in shared mode. */
+  mode: 'shared' | 'federated'
   node_id: string
   node_name: string
   is_primary: boolean

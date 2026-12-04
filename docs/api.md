@@ -531,6 +531,7 @@ rows; the tokens are never part of any API response.
 | GET | `/api/cluster/nodes` | node registry |
 | POST | `/api/cluster/join` | join/register (see `docs/clustering.md`) |
 | POST | `/api/cluster/leave` | `{"node_id":"up-node-2"}` (empty = self) |
+| POST | `/api/cluster/primary` | `{"node_id":"br01"}` (empty = self): move the primary role; `409` in federated mode |
 | GET | `/api/cluster/settings` | strategies |
 | PUT | `/api/cluster/settings` | `{"failure_strategy":"QUORUM","node_unavailable_strategy":"MARK_DEGRADED","notification_sender":"ANY_WITH_LOCK"}` |
 | GET | `/api/cluster/private-key` | `{"private_key":"..."}` |
@@ -737,6 +738,7 @@ The complete, stable catalogue (also present in `web/src/locales/*.json` under
 | `ERR_CLUSTER_KEY_INVALID` | 403 | wrong cluster private key |
 | `ERR_CLUSTER_JOIN_FAILED` | 400 | primary unreachable/rejected |
 | `ERR_CLUSTER_PRIMARY_IS_SELF` | 409 | the reported primary is this node |
+| `ERR_CLUSTER_PRIMARY_DERIVED` | 409 | federated cluster derives its leader (`CLUSTER_LEADER_MODE`) |
 | `ERR_CLUSTER_STRATEGY_INVALID` | 400 | unknown strategy |
 | `ERR_IP_BLOCKED` | 403 | blocked by an IP rule |
 | `ERR_IP_RULE_INVALID` | 400 | invalid CIDR/action/scope |

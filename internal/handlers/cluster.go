@@ -79,6 +79,24 @@ func (h *Container) clusterLeave(c *gin.Context) {
 	api.OK(c, status)
 }
 
+// clusterSetPrimary moves the primary role to another node (defaults to this node).
+//
+// It exists because the role is claimed only once, on first boot: an installation
+// that changed NODE_ID keeps the flag on a row that no longer runs, and until now
+// the only way to move it was to remove that row (leave).
+func (h *Container) clusterSetPrimary(c *gin.Context) {
+	var payload struct {
+		NodeID string `json:"node_id"`
+	}
+	_ = c.ShouldBindJSON(&payload)
+	status, err := h.Cluster.SetPrimary(c.Request.Context(), payload.NodeID)
+	if err != nil {
+		api.WriteServiceError(c, err)
+		return
+	}
+	api.OK(c, status)
+}
+
 // clusterGetSettings returns the behaviour rules.
 func (h *Container) clusterGetSettings(c *gin.Context) {
 	settings, err := h.Cluster.Settings(c.Request.Context())

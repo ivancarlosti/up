@@ -76,6 +76,8 @@ export const adminApi = {
   joinCluster: (payload: { primary_url: string; private_key: string; node_id?: string; node_name?: string }) =>
     post<{ joined: boolean; message: string; status: ClusterStatus }>('/api/cluster/join', payload),
   leaveCluster: (nodeId?: string) => post<ClusterStatus>('/api/cluster/leave', { node_id: nodeId ?? '' }),
+  /** Moves the primary role; an empty id means this node. Shared mode only. */
+  setClusterPrimary: (nodeId?: string) => post<ClusterStatus>('/api/cluster/primary', { node_id: nodeId ?? '' }),
   clusterHeartbeat: () => post<{ online: ClusterNode[]; offline: ClusterNode[] }>('/api/cluster/heartbeat'),
 
   adminSettings: () => get<AdminSettings>('/api/admin/settings'),

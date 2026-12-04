@@ -123,8 +123,41 @@ WARN more than one primary node found: keeping the oldest and demoting the rest 
 ```
 
 `is_primary` is still a stored column (federated mode derives the role instead,
-see [clustering-modes.md](clustering-modes.md)), but it is now written by
-one code path (`database.ClaimSelf`) instead of two.
+see [clustering-modes.md](clustering-modes.md)), but it is now written by two code
+paths only: `database.ClaimSelf` (the boot claim) and `database.SetPrimary` (the
+explicit override below), both inside the same locked transaction.
+
+### Moving the primary role (Admin > Cluster > Make primary)
+
+The role is claimed **once**, on the first boot, and never moves on its own. That is
+deliberate (no two primaries), but it has a sharp edge: `NODE_ID` is the *identity*
+of a node, so changing it registers a **new** row instead of renaming the old one.
+
+```
+node_id      name           is_primary  status
+up-node-1    Primary Node   true        offline   <- old identity, still the primary
+br01         br01           false       online    <- this node, shown as Secondary
+```
+
+Change `NODE_NAME` to relabel a node; leave `NODE_ID` alone. When the role sits on a
+row that no longer reports heartbeats, `IsPrimary` is false on every running node:
+monitors with `run_on=primary` are never scheduled (they stay `pending`) and
+`notification_sender=PRIMARY_ONLY` sends nothing at all. Two ways out, both inside
+the same locked transaction as the claim:
+
+| Action | What it does |
+|---|---|
+| **Make primary** (`POST /api/cluster/primary`, `{"node_id":"br01"}`, empty = this node) | demotes every other row and promotes the target; a target that already holds the role is a no-op |
+| **Remove node** (`POST /api/cluster/leave`, `{"node_id":"up-node-1"}`) | deletes the ghost row and promotes the oldest remaining node if the removed row was the primary |
+
+A federated cluster refuses the first one with `409 ERR_CLUSTER_PRIMARY_DERIVED`:
+there the leader is derived from `CLUSTER_LEADER_MODE`, so `nodes.is_primary` is not
+consulted at all.
+
+When the primary is offline and this node is online, the page shows a warning with a
+one-click promotion, because that state is otherwise silent (no probe, no alert).
+Removing a node that is still running is allowed on purpose: it registers itself
+again on its next boot, as a secondary.
 
 ## 4. Liveness and the offline rule
 
@@ -214,6 +247,7 @@ winning node (which may differ between the DOWN and the UP event).
 | GET | `/api/cluster/nodes` | registered nodes (with `is_self`) |
 | POST | `/api/cluster/join` | join (UI flavour) / register (node flavour) |
 | POST | `/api/cluster/leave` | remove a node (promotes a new primary if needed) |
+| POST | `/api/cluster/primary` | move the primary role (`{"node_id":"br01"}`, empty = self) |
 | GET | `/api/cluster/settings` | failure/node/sender strategies |
 | PUT | `/api/cluster/settings` | update the strategies |
 | GET | `/api/cluster/private-key` | reveal the shared key (admin only) |
@@ -242,3 +276,6 @@ Troubleshooting:
 | Node flapping between online/offline | the 30 s ping is failing: database latency or a very short container lifetime |
 | Monitor stuck at `pending` | no node voted yet: no fresh heartbeat inside `max(2 x interval, 120 s)` |
 | Duplicated notifications | `notification_sender=ANY_WITH_LOCK` requires the same database; using two databases breaks the lock |
+| Page says Secondary although no other node runs | a stale row still holds `is_primary` (usually after changing `NODE_ID`): `SELECT node_id, name, is_primary, status FROM nodes;`, then **Make primary** on the live row or **Remove node** on the ghost |
+| `run_on=primary` monitors stuck at `pending`, or `PRIMARY_ONLY` sends nothing | same cause: `IsPrimary` is false on every running node, so nothing is scheduled and no alert is claimed |
+| `409 ERR_CLUSTER_PRIMARY_DERIVED` | the request tried to assign the role in a federated cluster, where the leader is derived from `CLUSTER_LEADER_MODE` |

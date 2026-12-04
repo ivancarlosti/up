@@ -75,7 +75,10 @@ const (
 	CodeClusterKeyInvalid  = "ERR_CLUSTER_KEY_INVALID"
 	CodeClusterJoinFailed  = "ERR_CLUSTER_JOIN_FAILED"
 	CodeClusterPrimarySelf = "ERR_CLUSTER_PRIMARY_IS_SELF"
-	CodeClusterStrategy    = "ERR_CLUSTER_STRATEGY_INVALID"
+	// CodeClusterPrimaryDerived refuses an explicit primary in federated mode, where
+	// the leader is derived from each node's own view instead of nodes.is_primary.
+	CodeClusterPrimaryDerived = "ERR_CLUSTER_PRIMARY_DERIVED"
+	CodeClusterStrategy       = "ERR_CLUSTER_STRATEGY_INVALID"
 
 	// Security
 	CodeIPBlocked     = "ERR_IP_BLOCKED"
@@ -121,7 +124,7 @@ func AllCodes() []string {
 		CodeMonitorLighthouse,
 		CodeNotificationNotFound, CodeNotificationConfig, CodeNotificationSend,
 		CodeClusterDisabled, CodeClusterKeyInvalid, CodeClusterJoinFailed, CodeClusterPrimarySelf,
-		CodeClusterStrategy,
+		CodeClusterPrimaryDerived, CodeClusterStrategy,
 		CodeIPBlocked, CodeIPRuleInvalid, CodeTokenRequired, CodeTokenInvalid, CodeTokenExpired,
 		CodeTokenScope,
 		CodeSystemNotFound, CodeSystemNameTaken, CodeSystemAgentAuth, CodeSystemAgentBusy,

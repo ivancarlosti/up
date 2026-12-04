@@ -9,6 +9,7 @@
 .gitignore
 docker
 docs
+plans
 LICENSE
 *.md
 

@@ -107,6 +107,7 @@ func (h *Container) registerAdmin(engine *gin.Engine) {
 	cluster.GET("/sync/status", h.syncStatus)
 	cluster.GET("/nodes", h.clusterNodes)
 	cluster.POST("/leave", h.clusterLeave)
+	cluster.POST("/primary", h.clusterSetPrimary)
 	cluster.GET("/settings", h.clusterGetSettings)
 	cluster.PUT("/settings", h.clusterUpdateSettings)
 	cluster.GET("/private-key", h.clusterPrivateKey)

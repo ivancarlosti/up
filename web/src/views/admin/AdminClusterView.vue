@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Eye, EyeOff, Link2, RefreshCw, Save } from 'lucide-vue-next'
+import { Copy, Crown, Eye, EyeOff, Link2, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
+import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
+import Dialog from '@/components/ui/Dialog.vue'
 import Input from '@/components/ui/Input.vue'
 import Label from '@/components/ui/Label.vue'
 import Select from '@/components/ui/Select.vue'
@@ -14,7 +16,7 @@ import { translateError } from '@/lib/errors'
 import { formatDateTime } from '@/lib/format'
 import { copyToClipboard } from '@/lib/utils'
 import { useToastStore } from '@/stores/toast'
-import type { ClusterStatus, FailureStrategy, NodeUnavailableStrategy, NotificationSenderStrategy, PeerStatusReport } from '@/lib/types'
+import type { ClusterNode, ClusterStatus, FailureStrategy, NodeUnavailableStrategy, NotificationSenderStrategy, PeerStatusReport } from '@/lib/types'
 
 const { t, locale } = useI18n()
 const toasts = useToastStore()
@@ -54,6 +56,28 @@ const senderOptions = computed(() => [
   { value: 'ANY_WITH_LOCK', label: t('cluster.senderAnyWithLock') },
 ])
 const rolesLabel = computed(() => (status.value?.is_primary ? t('cluster.primary') : t('cluster.secondary')))
+const selfNode = computed(() => status.value?.nodes.find((node) => node.is_self) ?? null)
+const primaryNode = computed(() => status.value?.nodes.find((node) => node.is_primary) ?? null)
+/** A federated cluster derives its leader from CLUSTER_LEADER_MODE, so the role can
+ * only be assigned by hand in shared mode (the API refuses it otherwise). */
+const canAssignPrimary = computed(() => Boolean(status.value?.enabled) && status.value?.mode !== 'federated')
+/** primaryOffline is the silent failure this page exists to surface: the flag sits on
+ * a row that no longer reports heartbeats, so `run_on=primary` monitors are never
+ * scheduled and PRIMARY_ONLY notifications never leave the node. A degraded primary
+ * (60-120 s without a heartbeat) is late, not gone, so it does not warn. */
+const primaryOffline = computed(() => {
+  const primary = primaryNode.value
+  const self = selfNode.value
+  if (!canAssignPrimary.value || !primary || !self || primary.is_self) return false
+  return primary.status === 'offline' && self.status === 'online'
+})
+
+const promoteOpen = ref(false)
+const promoteTarget = ref<ClusterNode | null>(null)
+const promoting = ref(false)
+const removeOpen = ref(false)
+const removeTarget = ref<ClusterNode | null>(null)
+const removing = ref(false)
 
 async function load(): Promise<void> {
   try {
@@ -122,6 +146,45 @@ async function leaveCluster(): Promise<void> {
   }
 }
 
+/** askPromote confirms before moving the role: another node loses it. */
+function askPromote(node: ClusterNode): void {
+  promoteTarget.value = node
+  promoteOpen.value = true
+}
+
+async function confirmPromote(): Promise<void> {
+  promoting.value = true
+  try {
+    await api.setClusterPrimary(promoteTarget.value?.node_id)
+    toasts.success(t('cluster.makePrimarySuccess'))
+    promoteOpen.value = false
+    await load()
+  } catch (error) {
+    toasts.error(t('common.error'), translateError(error))
+  } finally {
+    promoting.value = false
+  }
+}
+
+function askRemove(node: ClusterNode): void {
+  removeTarget.value = node
+  removeOpen.value = true
+}
+
+async function confirmRemove(): Promise<void> {
+  removing.value = true
+  try {
+    await api.leaveCluster(removeTarget.value?.node_id)
+    toasts.success(t('common.deleted'))
+    removeOpen.value = false
+    await load()
+  } catch (error) {
+    toasts.error(t('common.error'), translateError(error))
+  } finally {
+    removing.value = false
+  }
+}
+
 async function sendHeartbeat(): Promise<void> {
   try {
     await api.clusterHeartbeat()
@@ -149,6 +212,15 @@ onMounted(load)
     <Alert v-if="status && !status.enabled" variant="warning">
       <p class="font-medium">{{ t('cluster.disabled') }}</p>
       <p class="mt-1">{{ t('cluster.disabledHint') }}</p>
+    </Alert>
+
+    <Alert v-if="primaryOffline" variant="warning">
+      <p class="font-medium">{{ t('cluster.primaryOfflineWarning', { name: primaryNode?.name }) }}</p>
+      <p class="mt-1">{{ t('cluster.primaryOfflineHint') }}</p>
+      <Button v-if="selfNode" class="mt-2" size="sm" :loading="promoting" @click="askPromote(selfNode)">
+        <Crown class="h-3.5 w-3.5" aria-hidden="true" />
+        {{ t('cluster.makePrimary') }}
+      </Button>
     </Alert>
 
     <Card :title="t('cluster.thisNode')">
@@ -230,6 +302,7 @@ onMounted(load)
             <th>{{ t('cluster.apiUrl') }}</th>
             <th>{{ t('common.status') }}</th>
             <th>{{ t('cluster.lastHeartbeat') }}</th>
+            <th>{{ t('common.actions') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -248,9 +321,24 @@ onMounted(load)
               </Badge>
             </td>
             <td class="text-muted-foreground">{{ formatDateTime(node.last_heartbeat, locale) }}</td>
+            <td>
+              <div class="flex flex-wrap items-center gap-1">
+                <Button v-if="canAssignPrimary && !node.is_primary" variant="ghost" size="sm" @click="askPromote(node)">
+                  <Crown class="h-3.5 w-3.5" aria-hidden="true" />
+                  {{ t('cluster.makePrimary') }}
+                </Button>
+                <Button v-if="!node.is_self" variant="ghost" size="sm" class="text-status-down" @click="askRemove(node)">
+                  <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+                  {{ t('cluster.removeNode') }}
+                </Button>
+              </div>
+            </td>
           </tr>
         </tbody>
       </table>
+      <p v-if="status?.mode === 'federated'" class="mt-3 text-[11px] text-muted-foreground">
+        {{ t('cluster.primaryDerived') }}
+      </p>
     </Card>
 
     <Card :title="t('cluster.syncTitle')">
@@ -394,6 +482,26 @@ onMounted(load)
         </Button>
       </template>
     </Card>
+
+    <Dialog
+      v-model="promoteOpen"
+      :title="t('cluster.makePrimary')"
+      :description="t('cluster.makePrimaryConfirm', { name: promoteTarget?.name ?? '' })"
+    >
+      <template #footer>
+        <Button variant="outline" @click="promoteOpen = false">{{ t('common.cancel') }}</Button>
+        <Button :loading="promoting" @click="confirmPromote">{{ t('common.confirm') }}</Button>
+      </template>
+    </Dialog>
+
+    <ConfirmDialog
+      v-model="removeOpen"
+      :title="t('cluster.removeNodeConfirm', { name: removeTarget?.name ?? '' })"
+      :description="t('cluster.removeNodeHelp')"
+      :confirm-label="t('cluster.removeNode')"
+      :loading="removing"
+      @confirm="confirmRemove"
+    />
   </div>
 </template>
 
