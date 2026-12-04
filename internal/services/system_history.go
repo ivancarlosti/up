@@ -25,6 +25,11 @@ func (s *SystemService) History(ctx context.Context, systemID uint, hours int) (
 	}
 	hours = models.NormalizeSystemChartWindow(hours)
 
+	// The owner has to be discovered from the peers before deciding where the
+	// samples are: system_leases is not a synchronised entity, so a node that
+	// does not hold the lease has no local row saying who does.
+	s.hydrateFederated(ctx, view)
+
 	if s.remoteHistory(ctx, view) {
 		return s.fetchRemoteHistory(ctx, view, hours)
 	}

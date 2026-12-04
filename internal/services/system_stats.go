@@ -107,8 +107,11 @@ func (s *SystemService) AllContainers(ctx context.Context) ([]models.ContainerRo
 
 // SmartReport is one system SMART row.
 type SmartReport struct {
-	SystemID   uint            `json:"system_id"`
-	SystemName string          `json:"system_name"`
+	SystemID   uint   `json:"system_id"`
+	SystemName string `json:"system_name"`
+	// SystemUUID is the identity a peer uses to match a report read from another
+	// node against the local row (the numeric id is per database).
+	SystemUUID string          `json:"system_uuid,omitempty"`
 	Disks      json.RawMessage `json:"disks"`
 	// Failed is the number of disks the report classified as failing: the
 	// `smart` alert counts it, and the S.M.A.R.T. page can badge it without
@@ -123,9 +126,10 @@ func (s *SystemService) Smart(ctx context.Context, systemID uint) ([]SmartReport
 	var rows []struct {
 		models.SystemSmart
 		SystemName string `gorm:"column:system_name"`
+		SystemUUID string `gorm:"column:system_uuid"`
 	}
 	query := s.db.WithContext(ctx).Model(&models.SystemSmart{}).
-		Select("system_smart.*, systems.name AS system_name").
+		Select("system_smart.*, systems.name AS system_name, systems.uuid AS system_uuid").
 		Joins("JOIN systems ON systems.id = system_smart.system_id").
 		Order("systems.name ASC")
 	if systemID != 0 {
@@ -139,6 +143,7 @@ func (s *SystemService) Smart(ctx context.Context, systemID uint) ([]SmartReport
 		report := SmartReport{
 			SystemID:    row.SystemID,
 			SystemName:  row.SystemName,
+			SystemUUID:  row.SystemUUID,
 			Failed:      row.Failed,
 			Complete:    row.Complete,
 			CollectedAt: row.CollectedAt,

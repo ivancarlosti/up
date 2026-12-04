@@ -8,14 +8,23 @@ import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import Select from '@/components/ui/Select.vue'
+import SortHeader from '@/components/ui/SortHeader.vue'
 import MetricChart from '@/components/systems/MetricChart.vue'
 import SystemAlertsDialog from '@/components/systems/SystemAlertsDialog.vue'
 import { api } from '@/lib/api'
+import type { SystemContainerSortKey, SystemContainerSortState } from '@/lib/container-sort'
+import { loadSystemContainerSort, sortContainers, toggleSystemContainerSort } from '@/lib/container-sort'
 import { translateError } from '@/lib/errors'
 import { formatBytes, formatDateTime, formatPercent } from '@/lib/format'
 import type { ContainerPoint, SmartDisk, SystemHistory } from '@/lib/types-systems'
 import { SYSTEM_CHART_WINDOWS } from '@/lib/types-systems'
 import { containerRunning } from '@/stores/systems'
+
+/** ChartDetail mirrors the `details` prop of MetricChart (one label and its value). */
+interface ChartDetail {
+  label: string
+  value: string
+}
 
 /**
  * SystemDetailView is one machine: its charts, its containers and its disks.
@@ -53,6 +62,70 @@ function series(pick: (point: SystemHistory['metrics'][number]) => number): numb
 }
 
 const disks = computed<[string, SmartDisk][]>(() => Object.entries(history.value?.smart ?? {}))
+
+/** containerSort is the order of the container list (remembered per browser). */
+const containerSort = ref<SystemContainerSortState>(loadSystemContainerSort())
+
+/** sortedContainers is what the container table renders. */
+const sortedContainers = computed(() =>
+  sortContainers(history.value?.containers ?? [], containerSort.value.key, containerSort.value.direction, locale.value),
+)
+
+/** sortContainersBy asks the container table for a new order (and remembers it). */
+function sortContainersBy(key: SystemContainerSortKey): void {
+  containerSort.value = toggleSystemContainerSort(containerSort.value, key)
+}
+
+/** lastSample is the newest point of the window: the numbers the readouts show. */
+const lastSample = computed(() => {
+  const metrics = history.value?.metrics ?? []
+  return metrics.length ? metrics[metrics.length - 1] : null
+})
+
+/**
+ * usageDetails builds the total / used / free readout of one filesystem-like pair.
+ *
+ * The used figure is the one the sample carries (the same the chart averages) and
+ * the free one is derived from it, so the three numbers always add up instead of
+ * coming from three reads that could disagree.
+ */
+function usageDetails(total?: number, used?: number): ChartDetail[] {
+  if (!total) return []
+  const consumed = used ?? 0
+  return [
+    { label: t('systems.detailTotal'), value: formatBytes(total) },
+    { label: t('systems.detailUsed'), value: formatBytes(consumed) },
+    { label: t('systems.detailFree'), value: formatBytes(Math.max(total - consumed, 0)) },
+  ]
+}
+
+/**
+ * cpuDetails is the CPU card's readout: the model and the core/thread counts the
+ * agent reported.
+ *
+ * There is no clock here on purpose: the Beszel protocol (internal/beszel) carries
+ * no CPU frequency, so showing one would mean inventing it
+ * (docs/hardware-monitoring.md).
+ */
+const cpuDetails = computed<ChartDetail[]>(() => {
+  const system = history.value?.system
+  if (!system) return []
+  const details: ChartDetail[] = []
+  if (system.cpu_model) details.push({ label: t('systems.detailModel'), value: system.cpu_model })
+  if (system.cores) details.push({ label: t('systems.detailCores'), value: String(system.cores) })
+  if (system.threads) details.push({ label: t('systems.detailThreads'), value: String(system.threads) })
+  return details
+})
+
+/** memoryDetails is the memory card's total / used / free readout. */
+const memoryDetails = computed<ChartDetail[]>(() =>
+  usageDetails(lastSample.value?.mem_total, lastSample.value?.mem_used),
+)
+
+/** diskDetails is the root filesystem's total / used / free readout. */
+const diskDetails = computed<ChartDetail[]>(() =>
+  usageDetails(lastSample.value?.disk_total, lastSample.value?.disk_used),
+)
 
 async function load(): Promise<void> {
   if (!Number.isFinite(id.value) || id.value <= 0) return
@@ -174,13 +247,23 @@ onBeforeUnmount(() => {
     <!-- Charts ---------------------------------------------------------- -->
     <div class="grid gap-3 lg:grid-cols-2">
       <Card :title="t('systems.chartCpu')">
-        <MetricChart :values="series((point) => point.cpu)" unit="percent" />
+        <MetricChart :values="series((point) => point.cpu)" unit="percent" :details="cpuDetails" />
       </Card>
       <Card :title="t('systems.chartMemory')">
-        <MetricChart :values="series((point) => point.mem_pct)" unit="percent" tone="text-status-degraded" />
+        <MetricChart
+          :values="series((point) => point.mem_pct)"
+          unit="percent"
+          tone="text-status-degraded"
+          :details="memoryDetails"
+        />
       </Card>
       <Card :title="t('systems.chartDisk')">
-        <MetricChart :values="series((point) => point.disk_pct)" unit="percent" tone="text-status-down" />
+        <MetricChart
+          :values="series((point) => point.disk_pct)"
+          unit="percent"
+          tone="text-status-down"
+          :details="diskDetails"
+        />
       </Card>
       <Card :title="t('systems.chartLoad')">
         <MetricChart :values="series((point) => point.load_avg)" unit="number" auto-scale />
@@ -213,15 +296,53 @@ onBeforeUnmount(() => {
         <table class="w-full text-sm">
           <thead class="border-b border-border text-[11px] uppercase tracking-wide text-muted-foreground">
             <tr>
-              <th class="px-4 py-2 text-start font-medium">{{ t('systems.container') }}</th>
-              <th class="px-4 py-2 text-start font-medium">{{ t('systems.state') }}</th>
-              <th class="px-4 py-2 text-end font-medium">CPU</th>
-              <th class="px-4 py-2 text-end font-medium">{{ t('systems.memory') }}</th>
-              <th class="px-4 py-2 text-end font-medium">{{ t('systems.network') }}</th>
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.container')"
+                column="name"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('name')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.state')"
+                column="status"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('status')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                label="CPU"
+                column="cpu"
+                align="end"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('cpu')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.memory')"
+                column="memory"
+                align="end"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('memory')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.network')"
+                column="network"
+                align="end"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('network')"
+              />
             </tr>
           </thead>
           <tbody>
-            <template v-for="container in history?.containers ?? []" :key="container.name">
+            <template v-for="container in sortedContainers" :key="container.name">
               <tr
                 class="cursor-pointer border-b border-border/60 last:border-0 hover:bg-accent/40"
                 @click="toggleContainer(container.name)"

@@ -71,6 +71,48 @@ type SystemHistory struct {
 	Remote bool `json:"remote,omitempty"`
 }
 
+// SystemObservation is what ONE node knows about ONE machine right now.
+//
+// It is the read side of the hardware monitoring in federated mode: the samples
+// and the identity of a machine belong to the node that holds its agent
+// connection, and every other node asks for this instead of replicating the per
+// minute rows (docs/hardware-monitoring.md). It carries observations only - the
+// name, the host note, the token and the enabled flag are configuration and stay
+// on the node the operator edited them on.
+type SystemObservation struct {
+	UUID string `json:"uuid"`
+	// Owned is true while this node holds a live lease for the agent AND has the
+	// socket: it is the node that actually talks to the machine.
+	Owned bool `json:"owned"`
+
+	Hostname      string     `json:"hostname,omitempty"`
+	OSName        string     `json:"os_name,omitempty"`
+	Kernel        string     `json:"kernel,omitempty"`
+	Arch          string     `json:"arch,omitempty"`
+	CPUModel      string     `json:"cpu_model,omitempty"`
+	Cores         int        `json:"cores,omitempty"`
+	Threads       int        `json:"threads,omitempty"`
+	MemoryTotal   uint64     `json:"memory_total,omitempty"`
+	AgentVersion  string     `json:"agent_version,omitempty"`
+	SmartInterval int        `json:"smart_interval,omitempty"`
+	Uptime        uint64     `json:"uptime"`
+	LastSampleAt  *time.Time `json:"last_sample_at,omitempty"`
+	LastSeenAt    *time.Time `json:"last_seen_at,omitempty"`
+	LastError     string     `json:"last_error,omitempty"`
+	// Latest is the last stored sample, so a node that does not own the system
+	// can render the CPU/memory/disk of the listing without its own history.
+	Latest *SystemMetric `json:"latest,omitempty"`
+}
+
+// SystemObservationResponse is the wire form of GET
+// /api/cluster/sync/systems/observations: every machine this node has seen.
+type SystemObservationResponse struct {
+	ProtocolVersion int                 `json:"protocol_version"`
+	NodeID          string              `json:"node_id"`
+	NodeName        string              `json:"node_name"`
+	Systems         []SystemObservation `json:"systems"`
+}
+
 // SystemSeriesResponse is the wire form of a history read across the cluster.
 //
 // It is served by the node that owns the agent connection and consumed by the

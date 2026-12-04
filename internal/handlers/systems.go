@@ -19,12 +19,13 @@ func (h *Container) requireSystems(c *gin.Context) bool {
 	return false
 }
 
-// listSystems returns every hardware monitored machine.
+// listSystems returns every hardware monitored machine, as the whole cluster
+// sees it.
 func (h *Container) listSystems(c *gin.Context) {
 	if !h.requireSystems(c) {
 		return
 	}
-	systems, err := h.Systems.List(c.Request.Context())
+	systems, err := h.Systems.ListFederated(c.Request.Context())
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return
@@ -56,7 +57,7 @@ func (h *Container) systemsOverview(c *gin.Context) {
 	if !h.requireSystems(c) {
 		return
 	}
-	rows, err := h.Systems.Latest(c.Request.Context())
+	rows, err := h.Systems.LatestFederated(c.Request.Context())
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return
@@ -205,12 +206,12 @@ func (h *Container) containerMetrics(c *gin.Context) {
 }
 
 // allContainers returns every container of every machine (the "all containers"
-// tab).
+// tab), including the ones running on another node's machines.
 func (h *Container) allContainers(c *gin.Context) {
 	if !h.requireSystems(c) {
 		return
 	}
-	rows, err := h.Systems.AllContainers(c.Request.Context())
+	rows, err := h.Systems.AllContainersFederated(c.Request.Context())
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return
@@ -223,7 +224,7 @@ func (h *Container) allSmart(c *gin.Context) {
 	if !h.requireSystems(c) {
 		return
 	}
-	reports, err := h.Systems.Smart(c.Request.Context(), 0)
+	reports, err := h.Systems.SmartFederated(c.Request.Context())
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return

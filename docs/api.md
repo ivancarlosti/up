@@ -541,7 +541,8 @@ rows; the tokens are never part of any API response.
 | POST | `/api/cluster/sync/publish` | republish the configuration this node already holds but never emitted (rows written while it was not federated): `{monitors, monitor_groups, monitor_templates, status_pages, status_page_subscribers, notifications, systems, monitor_group_members, monitor_notifications, system_notifications}`, all `0` when there was nothing to publish (session) |
 
 The signed **peer API** is node to node only and is never called by a browser:
-`GET /api/cluster/sync/{ping,changes,manifest,snapshot,votes,settings}` and
+`GET /api/cluster/sync/{ping,changes,manifest,snapshot,votes,settings}`,
+`GET /api/cluster/sync/systems/{history,observations,containers,smart}` and
 `POST /api/cluster/sync/now`, all authenticated with the HMAC headers above. The
 routes always answer (a node with `CLUSTER_PEER_API=false` replies `403`, not
 `404`). See [clustering-modes.md](clustering-modes.md) §11.

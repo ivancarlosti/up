@@ -19,9 +19,12 @@ import ConfirmDialog from '@/components/ui/ConfirmDialog.vue'
 import Dialog from '@/components/ui/Dialog.vue'
 import EmptyState from '@/components/ui/EmptyState.vue'
 import Input from '@/components/ui/Input.vue'
+import SortHeader from '@/components/ui/SortHeader.vue'
 import SystemAlertsDialog from '@/components/systems/SystemAlertsDialog.vue'
 import SystemDialog from '@/components/systems/SystemDialog.vue'
 import SystemTable from '@/components/systems/SystemTable.vue'
+import type { ContainerSortKey, ContainerSortState } from '@/lib/container-sort'
+import { loadContainerSort, sortContainers, toggleContainerSort } from '@/lib/container-sort'
 import { translateError } from '@/lib/errors'
 import { formatBytes, formatDateTime, formatPercent } from '@/lib/format'
 import type { SystemSortKey, SystemSortState } from '@/lib/system-sort'
@@ -59,6 +62,9 @@ const box = ref<BoxKey | null>(null)
 
 /** The sort of the table is remembered per browser (lib/table-sort.ts). */
 const sort = ref<SystemSortState>(loadSystemSort())
+
+/** The order of the "all containers" tab, remembered separately. */
+const containerSort = ref<ContainerSortState>(loadContainerSort())
 
 const dialogOpen = ref(false)
 const editing = ref<System | null>(null)
@@ -153,6 +159,16 @@ const filteredContainers = computed(() => {
     matches([container.name, container.image, container.system_name, container.status], term),
   )
 })
+
+/** sortedContainers is what the containers tab renders. */
+const sortedContainers = computed(() =>
+  sortContainers(filteredContainers.value, containerSort.value.key, containerSort.value.direction, locale.value),
+)
+
+/** sortContainersBy asks the containers table for a new order (and remembers it). */
+function sortContainersBy(key: ContainerSortKey): void {
+  containerSort.value = toggleContainerSort(containerSort.value, key)
+}
 
 const filteredSmart = computed(() => {
   const term = search.value.trim().toLowerCase()
@@ -382,16 +398,61 @@ onBeforeUnmount(() => store.stopPolling())
         <table class="w-full text-sm">
           <thead class="border-b border-border text-start text-[11px] uppercase tracking-wide text-muted-foreground">
             <tr>
-              <th class="px-4 py-2 text-start font-medium">{{ t('systems.container') }}</th>
-              <th class="px-4 py-2 text-start font-medium">{{ t('systems.system') }}</th>
-              <th class="px-4 py-2 text-start font-medium">{{ t('systems.state') }}</th>
-              <th class="px-4 py-2 text-end font-medium">CPU</th>
-              <th class="px-4 py-2 text-end font-medium">{{ t('systems.memory') }}</th>
-              <th class="px-4 py-2 text-end font-medium">{{ t('systems.network') }}</th>
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.container')"
+                column="name"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('name')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.system')"
+                column="system"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('system')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.state')"
+                column="status"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('status')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                label="CPU"
+                column="cpu"
+                align="end"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('cpu')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.memory')"
+                column="memory"
+                align="end"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('memory')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.network')"
+                column="network"
+                align="end"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('network')"
+              />
             </tr>
           </thead>
           <tbody>
-            <tr v-for="container in filteredContainers" :key="`${container.system_id}-${container.name}`" class="border-b border-border/60 last:border-0">
+            <tr v-for="container in sortedContainers" :key="`${container.system_id}-${container.name}`" class="border-b border-border/60 last:border-0">
               <td class="px-4 py-2">
                 <RouterLink
                   :to="{ name: 'system-detail', params: { id: container.system_id } }

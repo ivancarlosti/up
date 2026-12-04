@@ -159,8 +159,10 @@ three views of it), which is what keeps the four consistent with each other.
 
 In a cluster the samples live on the node that owns the agent: `/history` and its
 three projections fetch them from that owner over the peer API and say so with
-`"remote": true`, while `/systems` and `/systems/overview` answer from this
-node's tables, like the dashboard cards.
+`"remote": true`. `/systems` and `/systems/overview` are federated too - the
+identity, the `owner_node`, the counters and the `last_sample_at` of a machine come
+from the node holding its agent (5 s cache, one round trip per peer) - so a script
+reads the same answer from every node of the cluster.
 
 | Error | Meaning |
 |---|---|

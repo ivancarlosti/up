@@ -160,11 +160,31 @@ are split (decision **D5** of `docs/clustering-modes.md`):
   machine and accept its agent if the connection moves;
 - the **samples stay local to the owner**, because they are one machine's
   observation of one instant - there is nothing to reconcile;
+- the **observations stay local to the owner as well**: the identity of the machine
+  (hostname, OS, kernel, CPU model, cores, threads, memory), its uptime, its last
+  sample, its last error, the container snapshot and the SMART report. Every other
+  node reads them from its peers instead of replicating them:
+  `GET /api/cluster/sync/systems/observations` (one entry per machine: who holds it
+  and what it reported), `/systems/containers` and `/systems/smart`. The listing,
+  the cards and the two tabs read through `ListFederated`, `LatestFederated`,
+  `AllContainersFederated` and `SmartFederated` (`system_federation.go`), which merge
+  the answers by `uuid` (the numeric ids are per database) and reuse them for 5 s so
+  one page refresh is one fan out and not three;
 - a node that does not own the system **reads its history from the owner** through
   the signed peer endpoint `GET /api/cluster/sync/systems/history?uuid=&hours=`, and
   the detail page says where the charts came from. A peer that cannot be reached
   never breaks the page: it renders the local knowledge (name, host, owner) with
-  empty charts instead of an error.
+  empty charts instead of an error;
+- **who owns a machine is discovered, not stored**: `system_leases` is not a
+  synchronised entity, so a node asks its peers and shows the one that reports the
+  lease plus the socket; a machine nobody owns is answered by the node that has the
+  freshest sample. `mergeOwner` is the single place those rules live, and a lease
+  this node holds with a socket open always wins;
+- `Get` and `List` stay **local reads** on purpose: `Get` also answers the agent
+  handshake, which must never wait for a peer. The federated variants are the ones
+  the API serves, and the fan out never recurses - a peer answers with what it has
+  and does not ask its own peers, so a slow node cannot turn one request into a
+  cluster wide chain.
 
 A node that just restarted does not steal an agent from a node that has been up for
 hours: `ClusterService.CanOwnAgent` applies the same settle time the notification
@@ -302,6 +322,9 @@ is not (the agent has no session).
 | GET | `/api/systems/smart` | every SMART report |
 | GET | `/api/beszel/agent-connect` | the WebSocket the agent dials (token in `X-Token`) |
 | GET | `/api/cluster/sync/systems/history` | peer API: the history of a system this node owns |
+| GET | `/api/cluster/sync/systems/observations` | peer API: every machine this node has seen, with who holds it |
+| GET | `/api/cluster/sync/systems/containers` | peer API: the container snapshot this node holds |
+| GET | `/api/cluster/sync/systems/smart` | peer API: the SMART reports this node holds |
 
 ### The read only mirror on the public API
 
@@ -346,6 +369,14 @@ only here, where a session and its CSRF defences are.
   evaluated there; the latch is shared through the database, the samples are not.
 - **The window must be covered.** A rule needs the history of its whole window
   before it can fire, so a freshly added machine cannot alert on its first sample.
+- **No CPU frequency in the readouts.** The Beszel protocol carries the model name
+  and the core/thread counts but no clock, so the CPU card shows those two and not a
+  MHz/GHz figure: deriving one from the load average would be a guess dressed as a
+  measurement.
+- **A federated read is one round trip per peer.** The listing, the cards and the
+  containers/SMART tabs read what the other nodes observed (§4), so a page refresh
+  waits for the slowest peer of the fan out (bounded by the 10 s peer timeout) and a
+  peer that does not answer is skipped, not fatal.
 - The `systems` UI strings are shipped in English for the locales that have no
   translation yet (the keys exist everywhere, so the parity check stays green).
 
@@ -360,9 +391,12 @@ go test ./internal/beszel/ ./internal/services/ ./internal/handlers/
 What they pin: the handshake signature verifies with the public half of the
 host key (and a foreign key is refused), the CBOR sample decodes into the same
 numbers the charts show, the version gate, the token hashing, the status derived
-from the freshness of the last sample, the downsampling step of every window, and
-the route tree (a static segment next to a parameter panics at registration, and
-a build alone does not catch it).
+from the freshness of the last sample, the downsampling step of every window, the
+federated merge (`system_federation_test.go`: an observation never overwrites the
+configuration, the newest sample wins, an older one cannot move the clock back, and
+the node with the socket beats a stale lease), and the route tree (a static segment
+next to a parameter panics at registration, and a build alone does not catch it -
+the signed peer routes of `systems_peer.go` are pinned there too).
 
 Two opt-in integration checks need a MariaDB/MySQL:
 

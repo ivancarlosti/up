@@ -26,11 +26,15 @@ func publicSystem(view services.SystemView) services.SystemView {
 }
 
 // apiListSystems lists the hardware monitored machines (read scope).
+//
+// It is federated: the row of a machine is synchronised, but who owns it and what
+// it reported come from the node holding its agent connection, so the answer is
+// the same on every node of the cluster.
 func (h *Container) apiListSystems(c *gin.Context) {
 	if !h.requireSystems(c) {
 		return
 	}
-	systems, err := h.Systems.List(c.Request.Context())
+	systems, err := h.Systems.ListFederated(c.Request.Context())
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return
@@ -44,13 +48,14 @@ func (h *Container) apiListSystems(c *gin.Context) {
 // apiSystemsOverview returns the most recent sample of every machine: the
 // numbers the cards of the listing render under each name.
 //
-// Like the cards, it reads this node's tables: in federated mode the samples of
-// a machine another node owns are not here, and the documentation says so.
+// Like the cards, it is federated: a machine another node owns has no local row
+// in system_metrics, and reading only this node's tables would answer with an
+// empty set of numbers.
 func (h *Container) apiSystemsOverview(c *gin.Context) {
 	if !h.requireSystems(c) {
 		return
 	}
-	rows, err := h.Systems.Latest(c.Request.Context())
+	rows, err := h.Systems.LatestFederated(c.Request.Context())
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return
@@ -67,7 +72,7 @@ func (h *Container) apiGetSystem(c *gin.Context) {
 	if !ok {
 		return
 	}
-	system, err := h.Systems.Get(c.Request.Context(), id)
+	system, err := h.Systems.GetFederated(c.Request.Context(), id)
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return

@@ -29,9 +29,22 @@ const props = withDefaults(
     height?: number
     /** Rounds the y axis to the data instead of starting from 0 (rates, load). */
     autoScale?: boolean
+    /**
+     * Small readouts drawn under the chart (the hardware of the machine: the CPU
+     * model, the memory total/used/free, the root filesystem). They are passed in
+     * already formatted because the chart only knows how to format its own series'
+     * unit.
+     */
+    details?: MetricChartDetail[]
   }>(),
-  { unit: 'percent', tone: 'text-primary', max: undefined, height: 120, autoScale: false },
+  { unit: 'percent', tone: 'text-primary', max: undefined, height: 120, autoScale: false, details: () => [] },
 )
+
+/** MetricChartDetail is one readout under the chart. */
+interface MetricChartDetail {
+  label: string
+  value: string
+}
 
 const { t } = useI18n()
 
@@ -138,6 +151,13 @@ const gridlines = computed(() => [0.25, 0.5, 0.75].map((ratio) => props.height *
     >
       {{ t('systems.noData') }}
     </div>
+
+    <dl v-if="props.details.length" class="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[11px] text-muted-foreground">
+      <div v-for="detail in props.details" :key="detail.label" class="flex items-baseline gap-1">
+        <dt>{{ detail.label }}</dt>
+        <dd class="font-medium tabular-nums text-foreground">{{ detail.value }}</dd>
+      </div>
+    </dl>
 
     <dl v-if="stats" class="mt-2 grid grid-cols-4 gap-2 text-[11px] text-muted-foreground">
       <div>

@@ -105,6 +105,44 @@ func TestPublicSystemRoutesRegistered(t *testing.T) {
 	}
 }
 
+// TestPeerSystemRoutesRegistered pins the signed peer routes of the hardware
+// monitoring.
+//
+// They are what makes a machine owned by another node readable here at all: the
+// history, the observation of every machine and the two snapshots. A route that
+// silently disappears would only show up as a dashboard that is empty on one node
+// and full on the other, so the tree is pinned here.
+func TestPeerSystemRoutesRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	container := &Container{Cfg: &config.Config{}, Log: slog.Default()}
+
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			t.Fatalf("registering the peer routes panicked: %v", recovered)
+		}
+	}()
+	container.Register(engine)
+
+	wanted := map[string]bool{
+		"GET /api/cluster/sync/systems/history":      false,
+		"GET /api/cluster/sync/systems/observations": false,
+		"GET /api/cluster/sync/systems/containers":   false,
+		"GET /api/cluster/sync/systems/smart":        false,
+	}
+	for _, route := range engine.Routes() {
+		key := route.Method + " " + route.Path
+		if _, ok := wanted[key]; ok {
+			wanted[key] = true
+		}
+	}
+	for route, found := range wanted {
+		if !found {
+			t.Errorf("route %s is not registered", route)
+		}
+	}
+}
+
 // TestAgentConnectRouteIsUnauthenticated guards the one route the agent dials: it
 // must be reachable without a session (the agent has none) and must never be
 // swallowed by the SPA fallback.

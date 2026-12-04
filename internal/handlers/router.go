@@ -173,6 +173,12 @@ func (h *Container) Register(engine *gin.Engine) {
 	// The hardware history of a system owned by another node: the samples stay
 	// local to the owner, and a peer reads them instead of replicating them.
 	peers.GET("/systems/history", h.syncSystemHistory)
+	// What the owner observed (identity, uptime, last sample, last error) and the
+	// snapshots it holds, so every node renders the same listing without
+	// replicating the per minute rows.
+	peers.GET("/systems/observations", h.syncSystemObservations)
+	peers.GET("/systems/containers", h.syncSystemContainers)
+	peers.GET("/systems/smart", h.syncSystemSmart)
 
 	h.registerAdmin(engine)
 }

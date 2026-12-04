@@ -18,13 +18,24 @@ var timeNow = func() time.Time { return time.Now().UTC() }
 
 // List returns every system, decorated for the dashboard.
 func (s *SystemService) List(ctx context.Context) ([]SystemView, error) {
+	views, _, err := s.listViews(ctx)
+	return views, err
+}
+
+// listViews returns every system decorated, together with the raw ownership of
+// each one.
+//
+// The lease resolution is handed back as well (and not only copied into the
+// views) because a federated read has to tell a live owner from a stale lease
+// row: the view cannot, it shows both the same way.
+func (s *SystemService) listViews(ctx context.Context) ([]SystemView, map[uint]systemOwner, error) {
 	var rows []models.System
 	if err := s.db.WithContext(ctx).Order("name ASC").Find(&rows).Error; err != nil {
-		return nil, ErrInternal(fmt.Errorf("listing systems: %w", err))
+		return nil, nil, ErrInternal(fmt.Errorf("listing systems: %w", err))
 	}
 	owners, err := s.ownerIndex(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ids := make([]uint, 0, len(rows))
 	for i := range rows {
@@ -32,7 +43,7 @@ func (s *SystemService) List(ctx context.Context) ([]SystemView, error) {
 	}
 	alerts, err := s.alertIndex(ctx, ids)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make([]SystemView, 0, len(rows))
 	for i := range rows {
@@ -40,7 +51,7 @@ func (s *SystemService) List(ctx context.Context) ([]SystemView, error) {
 		view.Alerts = alerts[rows[i].ID]
 		out = append(out, view)
 	}
-	return out, nil
+	return out, owners, nil
 }
 
 // Get returns one system with its runtime state.

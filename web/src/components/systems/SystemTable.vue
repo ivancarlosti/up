@@ -85,6 +85,7 @@ const hasRows = computed(() => props.systems.length > 0)
         <thead class="border-b border-border text-start text-[11px] uppercase tracking-wide text-muted-foreground">
           <tr>
             <SortHeader
+              class="px-4 py-2"
               :label="t('systems.system')"
               column="name"
               :active="sort.key"
@@ -92,6 +93,7 @@ const hasRows = computed(() => props.systems.length > 0)
               @toggle="emit('sort', 'name')"
             />
             <SortHeader
+              class="px-4 py-2"
               :label="t('common.status')"
               column="status"
               :active="sort.key"
@@ -99,6 +101,7 @@ const hasRows = computed(() => props.systems.length > 0)
               @toggle="emit('sort', 'status')"
             />
             <SortHeader
+              class="px-4 py-2"
               label="CPU"
               column="cpu"
               :active="sort.key"
@@ -106,6 +109,7 @@ const hasRows = computed(() => props.systems.length > 0)
               @toggle="emit('sort', 'cpu')"
             />
             <SortHeader
+              class="px-4 py-2"
               :label="t('systems.memory')"
               column="memory"
               :active="sort.key"
@@ -113,6 +117,7 @@ const hasRows = computed(() => props.systems.length > 0)
               @toggle="emit('sort', 'memory')"
             />
             <SortHeader
+              class="px-4 py-2"
               :label="t('systems.disk')"
               column="disk"
               :active="sort.key"
@@ -120,6 +125,7 @@ const hasRows = computed(() => props.systems.length > 0)
               @toggle="emit('sort', 'disk')"
             />
             <SortHeader
+              class="px-4 py-2"
               :label="t('systems.containersLabel')"
               column="containers"
               :active="sort.key"
@@ -127,6 +133,7 @@ const hasRows = computed(() => props.systems.length > 0)
               @toggle="emit('sort', 'containers')"
             />
             <SortHeader
+              class="px-4 py-2"
               :label="t('systems.uptimeColumn')"
               column="uptime"
               :active="sort.key"
@@ -134,13 +141,21 @@ const hasRows = computed(() => props.systems.length > 0)
               @toggle="emit('sort', 'uptime')"
             />
             <SortHeader
+              class="px-4 py-2"
               :label="t('systems.lastSampleColumn')"
               column="sample"
               :active="sort.key"
               :direction="sort.direction"
               @toggle="emit('sort', 'sample')"
             />
-            <th class="px-4 py-2 text-start font-medium">{{ t('systems.owner') }}</th>
+            <SortHeader
+              class="px-4 py-2"
+              :label="t('systems.owner')"
+              column="owner"
+              :active="sort.key"
+              :direction="sort.direction"
+              @toggle="emit('sort', 'owner')"
+            />
             <th class="px-4 py-2 text-end font-medium">{{ t('common.actions') }}</th>
           </tr>
         </thead>

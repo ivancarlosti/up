@@ -9,16 +9,24 @@ import type { SortDirection } from '@/lib/sort'
  * valid), keeps the sort state in the parent and announces the order to screen
  * readers through aria-sort.
  */
-const props = defineProps<{
-  /** What the column is called. */
-  label: string
-  /** The key this header sorts by. */
-  column: string
-  /** The key the table is currently sorted by. */
-  active: string
-  /** The current direction (ignored when the column is not active). */
-  direction: SortDirection
-}>()
+const props = withDefaults(
+  defineProps<{
+    /** What the column is called. */
+    label: string
+    /** The key this header sorts by. */
+    column: string
+    /** The key the table is currently sorted by. */
+    active: string
+    /** The current direction (ignored when the column is not active). */
+    direction: SortDirection
+    /**
+     * Where the label sits (the numeric columns of a table are right aligned).
+     * Defaults to `start`, the reading direction of every other column.
+     */
+    align?: 'start' | 'end'
+  }>(),
+  { align: 'start' },
+)
 
 const emit = defineEmits<{ toggle: [] }>()
 
@@ -37,7 +45,7 @@ const help = computed(() =>
 </script>
 
 <template>
-  <th :aria-sort="ariaSort">
+  <th :class="props.align === 'end' ? 'text-end' : 'text-start'" :aria-sort="ariaSort">
     <button
       type="button"
       class="inline-flex items-center gap-1 font-medium hover:text-foreground"

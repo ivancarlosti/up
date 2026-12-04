@@ -26,6 +26,7 @@ export type SystemSortKey =
   | 'containers'
   | 'uptime'
   | 'sample'
+  | 'owner'
 
 /** The columns accepted by loadSystemSort (guards a hand edited value). */
 export const systemSortKeys: SystemSortKey[] = [
@@ -37,6 +38,7 @@ export const systemSortKeys: SystemSortKey[] = [
   'containers',
   'uptime',
   'sample',
+  'owner',
 ]
 
 /** The key the table remembers its sort in. */
@@ -94,9 +96,19 @@ export function compareSystems(
       return sign * ((a.uptime || -1) - (b.uptime || -1)) || byName()
     case 'sample':
       return sign * (sampleTime(a) - sampleTime(b)) || byName()
+    case 'owner':
+      // The name the table renders, not the node id: sorting by id would put
+      // "br01" before "us01" whatever the cluster calls them. A machine nobody
+      // owns sorts first, exactly like a machine with no sample above.
+      return sign * ownerName(a).localeCompare(ownerName(b), context.locale) || byName()
     default:
       return sign * a.name.localeCompare(b.name, context.locale) || a.id - b.id
   }
+}
+
+/** ownerName is the display name of the node holding the agent ('' when none). */
+function ownerName(system: System): string {
+  return system.owner_node_name || system.owner_node || ''
 }
 
 /** sampleTime is the epoch of the last sample (0 when the machine never reported). */

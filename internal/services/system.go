@@ -31,6 +31,9 @@ type SystemService struct {
 	alerts *SystemAlertService
 	// agents holds the live connections (system_agent.go).
 	agents *agentRegistry
+	// observations memoises what the peers report about the machines they own
+	// (system_federation.go): one fan out per page refresh instead of three.
+	observations observationCache
 }
 
 // NewSystemService builds the hardware monitoring service.
