@@ -651,6 +651,13 @@ curl -s -b c2.txt localhost:3002/api/cluster/sync/status | python3 -m json.tool 
 > **joining**; there is no peer-URL environment variable. `CLUSTER_PRIVATE_KEY` is
 > generated on the first boot and carried to the joining node by the join, so it
 > only needs to be set everywhere when you want it fixed in advance.
+>
+> A node that **already had data** when it was switched to `federated` publishes it
+> on the boot that follows (`sync_publish`, see
+> [clustering-modes.md](clustering-modes.md) §20 item 7): those rows were written by a
+> build with no outbox, and without that pass the peer would read an empty manifest
+> and never pull anything. The same pass runs on demand from Admin → Cluster
+> (`POST /api/cluster/sync/publish`).
 
 ```bash
 cd web && npm run build
@@ -696,6 +703,7 @@ PY
 | Boot log flooded with SQL | `LOG_LEVEL=debug` raises the GORM logger to `Info` (every statement). Keep `info` outside debugging |
 | `[GIN-debug] Running in "debug" mode` despite `LOG_LEVEL=info` | Up switches gin to release only after the database is up, while the bootstrap engine is created earlier. Set `GIN_MODE=release` in `docker/.env` (compose) or export it in the shell; gin reads it from the process environment before the config loader runs |
 | `record not found` in the log | only expected when the missing row matters; the normal "does it exist yet?" lookups are silenced through `IgnoreRecordNotFoundError` (`internal/database/database.go`) |
+| A federated peer has no monitors (or no groups, pages, channels) although this node has them | the peer is enumerated from `sync_objects`: on THIS node `SELECT entity, COUNT(*) FROM sync_objects GROUP BY entity`. A row that was never published is invisible to the manifest, so the two checksums agree and the peer never pulls. The boot step `sync_publish` publishes them (its duration is in the `boot completed` timings); on a running node use **Admin → Cluster → Publish existing configuration** (`POST /api/cluster/sync/publish`) instead of restarting, and check the peer fills within a minute |
 | `web/dist` placeholder still shown | run `npm run build` then rebuild the Go binary (the assets are embedded) |
 | First start after an upgrade is slow | the full 30 day rollup rebuild runs in the background once the API serves (`maintenance: "rollups"` in `/api/boot`, `deferred heartbeat rollup rebuild finished` in the log). The window statistics fill in as it goes |
 

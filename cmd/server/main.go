@@ -275,6 +275,27 @@ func prepareDatabase(ctx context.Context, cfg *config.Config, log *slog.Logger, 
 		return nil, err
 	}
 
+	// The configuration this node already had is published to the outbox. It runs
+	// AFTER every backfill above that rewrites a synchronised row (the monitor
+	// consolidation tombstones memberships, the template pass strips credentials, the
+	// webhook pass heals a body), so the peer receives the healed version and not one
+	// this node is about to change without telling it. Before them, it would also
+	// publish rows the backfill has not stamped with a uuid yet.
+	//
+	// It is the missing half of the mode switch: the rows written while the node was
+	// not federated have no outbox entry, and an empty outbox makes the peer's
+	// manifest look identical to an empty one, so nothing is ever pulled. Publishing
+	// them here is what lets a peer's first sync carry them. Idempotent by
+	// construction (each step asks which rows sync_objects does not hold yet), so the
+	// second boot publishes nothing, and the phase is the backfill one for the same
+	// reason as monitor_groups: this IS a data backfill.
+	if err := step("sync_publish", boot.PhaseBackfilling, i18n.CodeDatabaseMigration, func() error {
+		_, err := services.PublishExistingConfiguration(ctx, db, cfg, log)
+		return err
+	}); err != nil {
+		return nil, err
+	}
+
 	// The per node state table is a derived one: it holds the newest verdict of
 	// every node about every monitor, and it is what the cluster voting reads
 	// instead of grouping the whole heartbeat history (see

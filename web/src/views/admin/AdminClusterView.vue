@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Copy, Crown, Eye, EyeOff, Link2, RefreshCw, Save, Trash2 } from 'lucide-vue-next'
+import { Copy, Crown, Eye, EyeOff, Link2, RefreshCw, Save, Trash2, Upload } from 'lucide-vue-next'
 import Alert from '@/components/ui/Alert.vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
@@ -31,6 +31,7 @@ const privateKey = ref('')
 const revealKey = ref(false)
 const saving = ref(false)
 const joining = ref(false)
+const publishing = ref(false)
 const joinForm = ref({ primary_url: '', private_key: '' })
 const strategies = ref<{
   failure_strategy: FailureStrategy
@@ -195,6 +196,31 @@ async function sendHeartbeat(): Promise<void> {
   }
 }
 
+/**
+ * publishExisting publishes the configuration this node wrote BEFORE it was
+ * federated. The peer's manifest is enumerated from the outbox, so a row that was
+ * never published makes this node look empty: the two checksums agree and the peer
+ * never pulls. It publishes nothing that is already published, so clicking it twice
+ * (or on a healthy node) is harmless.
+ */
+async function publishExisting(): Promise<void> {
+  publishing.value = true
+  try {
+    const report = await api.publishExisting()
+    const count = Object.values(report).reduce((total, published) => total + published, 0)
+    if (count === 0) {
+      toasts.success(t('cluster.publishNothing'))
+    } else {
+      toasts.success(t('cluster.publishDone', { count }))
+    }
+    await load()
+  } catch (error) {
+    toasts.error(t('common.error'), translateError(error))
+  } finally {
+    publishing.value = false
+  }
+}
+
 async function copy(value: string): Promise<void> {
   if (await copyToClipboard(value)) toasts.success(t('common.copied'))
 }
@@ -341,7 +367,21 @@ onMounted(load)
       </p>
     </Card>
 
-    <Card :title="t('cluster.syncTitle')">
+    <Card :title="t('cluster.syncTitle')" :description="t('cluster.publishHelp')">
+      <template #actions>
+        <Button
+          v-if="peers"
+          variant="outline"
+          size="sm"
+          :loading="publishing"
+          :disabled="publishing"
+          @click="publishExisting"
+        >
+          <Upload class="h-3.5 w-3.5" aria-hidden="true" />
+          {{ t('cluster.publishNow') }}
+        </Button>
+      </template>
+
       <div class="grid gap-3 sm:grid-cols-4">
         <div>
           <p class="text-xs text-muted-foreground">{{ t('cluster.pendingLinks') }}</p>

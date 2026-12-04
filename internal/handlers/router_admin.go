@@ -105,6 +105,9 @@ func (h *Container) registerAdmin(engine *gin.Engine) {
 	cluster := admin.Group("/cluster")
 	cluster.GET("/status", h.clusterStatus)
 	cluster.GET("/sync/status", h.syncStatus)
+	// The manual form of the boot pass that publishes the configuration this node
+	// already held when it became federated (see services.PublishExistingConfiguration).
+	cluster.POST("/sync/publish", h.syncPublish)
 	cluster.GET("/nodes", h.clusterNodes)
 	cluster.POST("/leave", h.clusterLeave)
 	cluster.POST("/primary", h.clusterSetPrimary)

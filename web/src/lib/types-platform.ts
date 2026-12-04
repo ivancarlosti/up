@@ -174,6 +174,26 @@ export interface DeadLetterView {
   updated_at: string
 }
 
+/**
+ * SyncPublishReport is the answer of POST /api/cluster/sync/publish (mirror of
+ * services.PublishReport): how many rows of each entity the pass had to publish.
+ *
+ * One counter per entity on purpose: an operator whose peer is missing something
+ * needs to see WHICH entity was never published, not how many rows moved.
+ */
+export interface SyncPublishReport {
+  monitors: number
+  monitor_groups: number
+  monitor_templates: number
+  status_pages: number
+  status_page_subscribers: number
+  notifications: number
+  systems: number
+  monitor_group_members: number
+  monitor_notifications: number
+  system_notifications: number
+}
+
 /** PeerStatusReport is GET /api/cluster/sync/status (the local sync view). */
 export interface PeerStatusReport {
   node_id: string

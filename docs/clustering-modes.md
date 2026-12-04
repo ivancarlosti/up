@@ -449,6 +449,7 @@ while a write per request would sit on the hot path of every pull.
 |---|---|---|---|
 | GET | `/api/cluster/sync/ping` | identity, version, protocol version, mode, uptime, server time | implemented |
 | GET | `/api/cluster/sync/status` | **local** admin view: peers, settle state, last success, last error (session auth) | implemented |
+| POST | `/api/cluster/sync/publish` | **local** admin action: republish the configuration this node already holds but never emitted, per entity (session auth, see §20 item 7) | implemented |
 | GET | `/api/cluster/sync/changes?since=&limit=` | outbox batch + `next_since`, `has_more`, `latest_revision` | implemented |
 | GET | `/api/cluster/sync/manifest` | per entity `{count, max_revision, checksum}` | implemented |
 | GET | `/api/cluster/sync/snapshot?entity=&page=` | paged full state, uuid order | implemented |
@@ -552,15 +553,15 @@ and the configuration variables.
 | Area | Change |
 |---|---|
 | `internal/models/sync.go` | `SyncPeer`, `SyncChange`, `SyncObject`, `PeerVote`, `SyncConflict`, `SyncPendingLink`, `SyncDeadLetter` and the pure `Settled` / `PickLeader` / `NotificationCandidates` helpers; the `uuid`/`origin_node_id`/`revision` identity lives in the entity models |
-| `internal/services/sync*.go` | `sync.go` (service + loops), `sync_emit.go`, `sync_apply.go`, `sync_apply_entities.go`, `sync_manifest.go`, `sync_votes.go`, `sync_settings.go`, `sync_push.go` |
+| `internal/services/sync*.go` | `sync.go` (service + loops), `sync_emit.go`, `sync_apply.go`, `sync_apply_entities.go`, `sync_manifest.go`, `sync_votes.go`, `sync_settings.go`, `sync_push.go`, `sync_bootstrap.go` (the boot pass that publishes the rows a node already had, §20 item 7; opt-in integration test `sync_bootstrap_integration_test.go`) |
 | `internal/services/cluster.go`, `cluster_evaluate.go`, `cluster_nodes.go` | mode-aware `Nodes`/`Sweep`/`IsPrimary`; federated `EvaluateAll` merging local + `peer_votes`; `AggregateVotes` untouched |
 | `internal/services/cluster_notify.go` | `claimEvent` picks the shared lock (shared mode) or the deterministic election (federated mode) |
-| `internal/handlers/sync.go` (new), `router.go`, `router_admin.go` | the peer endpoints plus the local `/api/cluster/sync/status` admin view |
+| `internal/handlers/sync.go` (new), `router.go`, `router_admin.go` | the peer endpoints plus the local `/api/cluster/sync/status` admin view and `/api/cluster/sync/publish` |
 | `internal/middleware/` | HMAC + nonce verification for the peer routes |
 | `internal/database/` | new models in `MigrationModels()`; `backfill.go` |
 | `internal/config/` | the new variables + validation |
-| `cmd/server/app.go` | construct the sync service, wire it into the cluster service, start the loops next to `sched.StartMaintenance` |
-| `web/src/views/admin/AdminClusterView.vue`, `types-platform.ts`, 3 locales | mode badge, derived leader, per-peer sync table (cursor lag, last manifest, last error), conflict log, "Sync now" |
+| `cmd/server/app.go`, `cmd/server/main.go` | construct the sync service, wire it into the cluster service, start the loops next to `sched.StartMaintenance`; the `sync_publish` boot step (after the backfills that rewrite a published row) |
+| `web/src/views/admin/AdminClusterView.vue`, `types-platform.ts`, 7 locales | mode badge, derived leader, per-peer sync table (cursor lag, last manifest, last error), conflict log, "Sync now", "Publish existing configuration" |
 | `web/scripts/e2e-cluster-federated.mjs` (new) | end-to-end validation with two nodes and two databases (the rig is documented in `development.md` §9; there is no bundled federated compose file) |
 
 The sync core (merge order, cursor arithmetic, notification ownership, checksums,
@@ -706,10 +707,26 @@ suite:
    full first sync from any peer that already holds the configuration, so it is
    safe to bring up, and a node that fails validates is still a working
    single-node install with its own database.
-7. **The empty node bootstraps itself.** There is no separate seed step. A fresh
-   node joins, its manifest disagrees with the peer's (0 rows against N), and the
-   snapshot pull transfers the configuration in one round. That path is deliberately
-   the same one used after a long disconnect, which is why it needs no special case.
+7. **The empty node bootstraps itself, and a node that has data but never published
+   it publishes it on the boot that makes it federated.** There is no separate seed
+   step. A fresh node joins, its manifest disagrees with the peer's (0 rows against
+   N), and the snapshot pull transfers the configuration in one round. That path is
+   deliberately the same one used after a long disconnect, which is why it needs no
+   special case.
+   The mirror image did need one. The manifest and the snapshot are enumerated from
+   `sync_objects`, which only the emitter writes, and the emitter only runs on a
+   write while the node is federated. A deployment that switched to federated with
+   1799 monitors already in its database therefore answered `monitor: 0 rows` —
+   identical to an empty node — so the two checksums agreed and nothing was ever
+   pulled, for ever (waiting and `POST /api/cluster/sync/now` cannot help: both nodes
+   agree there is nothing to send). The boot step `sync_publish`
+   (`services.PublishExistingConfiguration`) publishes those rows through the same
+   emitters the write paths use, once, after the backfills that rewrite them (item 6)
+   and so that a peer receives the healed version. It is idempotent by construction —
+   each step asks which rows `sync_objects` does not hold yet — so every later boot
+   publishes nothing, and a row that arrived from a peer is never republished. An
+   operator who does not want to wait for a restart has the same pass on demand:
+   `POST /api/cluster/sync/publish`, behind the button in Admin → Cluster.
 8. **What is not migrated.** `nodes`, `heartbeats`, `check_results`,
    `notification_locks` and the incident timeline are per node and start empty: they
    describe what *this* node observed, and copying them would invent history. The
@@ -756,6 +773,11 @@ UI shows all of it in **Admin → Cluster**.
 - The **recent conflicts** and the **recent unapplied changes** are listed
   themselves, so a conflict is visible without reading a log file. That is phase 5's
   exit criterion.
+- The **Publish existing configuration** action (`POST /api/cluster/sync/publish`)
+  runs the boot pass on a running node (§20 item 7) and reports, per entity, how many
+  rows were missing from the outbox. It answers with zeros when there was nothing to
+  publish, so a healthy node and a node with an empty outbox are distinguishable
+  without a restart.
 - Retention: the conflict log and the dead letters are pruned after
   `CLUSTER_SYNC_TOMBSTONE_DAYS` (30 by default) because they are *history*.
   `sync_pending_links` is **not** pruned: an unresolved reference is an open

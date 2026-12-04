@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"net/http"
 	"strconv"
 	"strings"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/ivancarlosti/up/internal/api"
+	"github.com/ivancarlosti/up/internal/i18n"
 	"github.com/ivancarlosti/up/internal/middleware"
 	"github.com/ivancarlosti/up/internal/models"
 	"github.com/ivancarlosti/up/internal/services"
@@ -126,6 +128,33 @@ func (h *Container) syncChanges(c *gin.Context) {
 // becomes undebuggable.
 func (h *Container) syncStatus(c *gin.Context) {
 	report, err := h.Cluster.PeerStatusReport(c.Request.Context())
+	if err != nil {
+		api.WriteServiceError(c, err)
+		return
+	}
+	api.OK(c, report)
+}
+
+// syncPublish republishes the configuration this node already holds
+// (POST /api/cluster/sync/publish, session authenticated).
+//
+// It is the manual form of the boot pass of the same name. The rows written while
+// this node was not federated have no outbox entry, and because the peer's manifest
+// is enumerated from the outbox, an empty one makes this node look like an empty
+// node and nothing is ever pulled (see services.PublishExistingConfiguration).
+// Before this endpoint existed the only way out was to re-save every record through
+// the UI, or to restart the node.
+//
+// It publishes what this node holds; it does not compare with a peer. It publishes
+// nothing that the outbox already describes, so calling it twice is harmless, and
+// the report says which entity was missing if anything moved.
+func (h *Container) syncPublish(c *gin.Context) {
+	if h.Sync == nil {
+		api.WriteError(c, http.StatusServiceUnavailable, i18n.CodeClusterDisabled,
+			"the synchronisation is not wired")
+		return
+	}
+	report, err := h.Sync.PublishExisting(c.Request.Context())
 	if err != nil {
 		api.WriteServiceError(c, err)
 		return

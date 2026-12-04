@@ -27,6 +27,7 @@ import type {
   StatusPageMonitorItem,
   StatusPageGroupLink,
   StatusPageSubscriberList,
+  SyncPublishReport,
   WhoisParser,
   WhoisParserPayload,
   WhoisParsersResetResult,
@@ -68,6 +69,13 @@ export const adminApi = {
   clusterStatus: () => get<ClusterStatus>('/api/cluster/status'),
   /** peerStatus is the local synchronisation view: cursor, checksums, conflicts. */
   peerStatus: () => get<PeerStatusReport>('/api/cluster/sync/status'),
+  /**
+   * publishExisting republishes the configuration this node already holds but never
+   * emitted: the rows written while it was not federated. Needed because the peer's
+   * manifest is enumerated from the outbox, so an empty one looks like an empty node
+   * and nothing is ever pulled. Publishes nothing that is already published.
+   */
+  publishExisting: () => post<SyncPublishReport>('/api/cluster/sync/publish'),
   clusterNodes: () => get<ClusterNode[]>('/api/cluster/nodes'),
   clusterSettings: () => get<ClusterSettings>('/api/cluster/settings'),
   updateClusterSettings: (payload: Partial<ClusterSettings>) => put<ClusterSettings>('/api/cluster/settings', payload),
