@@ -1,3 +1,10 @@
+# [10.11.0](https://github.com/ivancarlosti/up/compare/v10.10.0...v10.11.0) (2026-12-04)
+
+
+### Features
+
+* **sync:** publish pre-federated configuration on boot and on demand ([dba3775](https://github.com/ivancarlosti/up/commit/dba3775754c5eab83037c94e745b8b73d13d8826))
+
 # [10.10.0](https://github.com/ivancarlosti/up/compare/v10.9.2...v10.10.0) (2026-12-04)
 
 
