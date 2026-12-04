@@ -1,1 +1,9 @@
+## [10.9.2](https://github.com/ivancarlosti/up/compare/v10.9.1...v10.9.2) (2026-12-04)
+
+
+### Performance Improvements
+
+* **retention:** purge the hardware and lighthouse history in chunks ([526c773](https://github.com/ivancarlosti/up/commit/526c7732f51a93c4d43c1b21c1a9e45a76beff92))
+* **systems:** delete the configuration at once and purge history in the background ([8a6a483](https://github.com/ivancarlosti/up/commit/8a6a4837b74aec2c8bd6c8da432e78174e16d19c))
+
 ## [10.9.1](https://github.com/ivancarlosti/up/compare/v10.9.0...v10.9.1) (2026-11-30)
