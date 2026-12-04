@@ -1,3 +1,10 @@
+# [10.12.0](https://github.com/ivancarlosti/up/compare/v10.11.0...v10.12.0) (2026-12-04)
+
+
+### Features
+
+* **systems:** federate systems reads across the cluster and add chart readouts ([c726a2c](https://github.com/ivancarlosti/up/commit/c726a2cb8d2ecd81066b81479e5b4e517a501dad))
+
 # [10.11.0](https://github.com/ivancarlosti/up/compare/v10.10.0...v10.11.0) (2026-12-04)
 
 
