@@ -282,7 +282,7 @@ is not (the agent has no session).
 | POST | `/api/systems` | create; answers with the one time token and the docker line |
 | GET | `/api/systems/overview` | the last sample of every machine (the cards) |
 | GET | `/api/systems/agent-key` | the `KEY` value, its fingerprint and the minimum agent version |
-| GET/PUT/DELETE | `/api/systems/:id` | read, edit, delete (the delete removes the history) |
+| GET/PUT/DELETE | `/api/systems/:id` | read, edit, delete (the configuration at once, the history in the background) |
 | POST | `/api/systems/:id/token` | rotate the agent token (answers with the new one) |
 | GET | `/api/systems/:id/history?hours=` | the detail page: row + charts + containers + SMART |
 | GET | `/api/systems/:id/alerts` | the alert rules of the machine, its channel links, the catalogue (`specs`) and the global defaults |
@@ -323,6 +323,12 @@ only here, where a session and its CSRF defences are.
 - **Container history is per minute per running container.** A machine with fifty
   containers writes 72 000 rows a day; the retention is what keeps that bounded
   (30 days by default, and `0` means never purge).
+- **A deletion answers before the history is gone.** The machine disappears from
+  every listing, chart and alert when the request returns, but its samples are
+  deleted afterwards in chunks of 5 000 rows (bounded by a 15-minute cap). An
+  interruption leaves rows of an id nobody references; the maintenance pass (boot
+  and every 6 h) reaps them, so nothing has to wait for the retention cut-off. See
+  `docs/database.md` §5.
 - **No hub-dial (SSH) mode.** Up never dials an agent: only the agent dials Up.
   That is what keeps every node behind NAT friendly, and it is the mode Beszel
   recommends.
@@ -363,13 +369,19 @@ docker run --rm -d --name up-verify -p 127.0.0.1:3307:3306 \
 # boot the server once against it, so the schema exists
 export UP_SCRATCH_DSN='up:verify@tcp(127.0.0.1:3307)/up?charset=utf8mb4&parseTime=true&loc=UTC'
 go test ./internal/services/ -run TestSystemLeaseLive -v
+go test ./internal/services/ -run 'TestSystemDeleteLive|TestOrphanHistoryLive' -v
 go test ./internal/handlers/ -run TestAgentEndToEnd -v
 docker rm -f up-verify
 ```
 
 `TestSystemLeaseLive` checks the ownership rules against a real engine (claim,
 refusal while a live node holds it, takeover of an expired lease, takeover from a
-dead node, release). `TestAgentEndToEnd` drives the whole chain: a simulated agent
+dead node, release). `TestSystemDeleteLive` and `TestOrphanHistoryLive` pin the
+deletion of a machine: the configuration leaves when the request returns, the
+samples follow in more than one chunk in the background, another machine keeps its
+rows, the peer path deletes everything in one transaction, and the maintenance
+reaper collects the history of an id that no longer exists - and only that.
+`TestAgentEndToEnd` drives the whole chain: a simulated agent
 opens the WebSocket, authenticates with the token and the host key, answers a
 sample, and the assertions read the stored history, the containers and the SMART
 row back through the API service.

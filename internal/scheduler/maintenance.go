@@ -251,7 +251,8 @@ func (s *Scheduler) purge(ctx context.Context) {
 }
 
 // purgeRetention applies every retention policy of the tables that grow over
-// time. It runs at boot and then every six hours.
+// time, and collects the history whose entity no longer exists. It runs at boot
+// and then every six hours.
 func (s *Scheduler) purgeRetention(ctx context.Context) {
 	now := time.Now().UTC()
 
@@ -326,6 +327,30 @@ func (s *Scheduler) purgeRetention(ctx context.Context) {
 		case deleted > 0:
 			s.log.Info("sync history prune finished",
 				"deleted", deleted, "older_than_days", s.cfg.ClusterSyncTombstoneDays)
+		}
+	}
+
+	// None of the purges above covers the history of an entity that no longer
+	// exists: they are all age based, so a row whose entity is gone survives until
+	// it is old enough - forever when the retention is 0 (keep everything). That is
+	// the residue of a deletion that was interrupted between the configuration and
+	// the history, and it is invisible: no listing, no chart and no alert resolves
+	// the id it names. Collecting it here keeps the tables from carrying rows nobody
+	// can reach and from charging them to every retention pass.
+	if s.stats != nil {
+		switch deleted, err := s.stats.ReapOrphanHistory(ctx); {
+		case err != nil:
+			s.log.Error("reaping the heartbeats of deleted monitors failed", "error", err)
+		case deleted > 0:
+			s.log.Info("removed the history of deleted monitors", "deleted", deleted)
+		}
+	}
+	if s.systems != nil {
+		switch deleted, err := s.systems.ReapOrphanHistory(ctx); {
+		case err != nil:
+			s.log.Error("reaping the history of deleted systems failed", "error", err)
+		case deleted > 0:
+			s.log.Info("removed the history of deleted systems", "deleted", deleted)
 		}
 	}
 }

@@ -187,6 +187,23 @@ func (s *SystemService) Update(ctx context.Context, id uint, input SystemInput) 
 }
 
 // Delete removes a system and everything it stored.
+//
+// Two phases, like a monitor deletion (see MonitorService.Delete in
+// monitor_write.go).
+//
+// One short transaction removes the rows whose count is bounded by design - the
+// containers, the SMART report, the lease, the alert rules and the channel links -
+// and the system itself, so the machine leaves every listing, chart and alert at
+// once. The samples are NOT removed there: a machine with fifty containers for the
+// default 30 days holds ~2.1M container samples, and one unbounded DELETE over
+// them held its locks for minutes while every other read and every agent write
+// queued behind it (the HTTP client gave up first - see docs/database.md §5).
+//
+// The samples are deleted after the commit, in chunks, by purgeSystemHistory. No
+// foreign keys tie the two phases (the schema declares none) and the purge is
+// resumable: a row that survives belongs to a system id nobody references, and the
+// orphan reaper (reapOrphanHistory) collects it at the next maintenance pass,
+// without waiting for the retention cut-off.
 func (s *SystemService) Delete(ctx context.Context, id uint) error {
 	system, err := s.find(ctx, id)
 	if err != nil {
@@ -207,18 +224,8 @@ func (s *SystemService) Delete(ctx context.Context, id uint) error {
 				}
 			}
 		}
-		for _, model := range []any{
-			&models.SystemMetric{}, &models.SystemContainer{},
-			&models.SystemContainerMetric{}, &models.SystemSmart{},
-			&models.SystemLease{},
-			&models.SystemAlert{}, &models.SystemNotification{},
-		} {
-			if err := tx.Where("system_id = ?", id).Delete(model).Error; err != nil {
-				return fmt.Errorf("removing the history of system %d: %w", id, err)
-			}
-		}
-		if err := tx.Delete(&models.System{}, id).Error; err != nil {
-			return fmt.Errorf("removing system %d: %w", id, err)
+		if err := deleteSystemRow(tx, id); err != nil {
+			return err
 		}
 		if s.sync != nil {
 			return s.sync.EmitDelete(ctx, tx, models.EntitySystem, system.UUID)
@@ -227,8 +234,110 @@ func (s *SystemService) Delete(ctx context.Context, id uint) error {
 	}); err != nil {
 		return AsAPIError(err)
 	}
+	s.log.Info("system deleted", "id", id, "name", system.Name)
+	// The response does not wait for the samples: they are invisible through the
+	// API either way (the row that gave them a meaning is gone).
+	go s.purgeSystemHistory(ctx, id)
 	s.publish("system.deleted", map[string]any{"id": id, "uuid": system.UUID})
 	return nil
+}
+
+// systemLinkModels are the per system rows whose count is bounded by design: one
+// per container, one SMART report, one lease, one rule per metric, one link per
+// notification channel. Deleting them costs the same on a machine added a minute
+// ago and on one added a year ago, so they stay inside the transaction of the
+// deletion.
+var systemLinkModels = []any{
+	&models.SystemContainer{},
+	&models.SystemSmart{},
+	&models.SystemLease{},
+	&models.SystemAlert{},
+	&models.SystemNotification{},
+}
+
+// systemHistoryModels are the per system rows whose count grows with the AGE of
+// the machine: one sample per minute, and one per container per minute. They are
+// never deleted inside the transaction of a request - see purgeSystemHistory.
+var systemHistoryModels = []any{
+	&models.SystemMetric{},
+	&models.SystemContainerMetric{},
+}
+
+// systemHistoryChunk is how many history rows one DELETE of a system deletion
+// removes. It mirrors purgeChunk: the number chosen so a single statement holds
+// its lock for milliseconds instead of minutes.
+const systemHistoryChunk = 5000
+
+// systemHistoryPurgeTimeout bounds the background deletion of a machine's history.
+//
+// Fifty containers sampled every minute for the default 30 days is ~2.2M rows,
+// i.e. ~450 chunks; the timeout is generous enough for a much larger machine and
+// still bounds a pathological one. When it expires the remaining rows are left to
+// the retention policy and to the orphan reaper, which delete the same rows with
+// nobody waiting.
+const systemHistoryPurgeTimeout = 15 * time.Minute
+
+// purgeSystemHistory deletes the samples of a system that no longer exists.
+//
+// It runs OUTSIDE any transaction, one chunk at a time, so the undo log of each
+// statement stays small and the agent polls of every other machine keep writing
+// between chunks (that is what the single DELETE prevented: its locks were held
+// for the whole statement).
+//
+// The request context is deliberately not used as it is: the browser that asked
+// for the deletion may close the tab, and a purge killed halfway would leave the
+// samples behind for no reason. context.WithoutCancel keeps the values (the
+// logger, the trace) and drops the cancellation, and the timeout is the only bound
+// left.
+func (s *SystemService) purgeSystemHistory(ctx context.Context, id uint) {
+	purgeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), systemHistoryPurgeTimeout)
+	defer cancel()
+
+	began := time.Now()
+	deleted := int64(0)
+	for _, model := range systemHistoryModels {
+		count, err := deleteInChunks(purgeCtx, s.db, model, systemHistoryChunk, "system_id = ?", id)
+		deleted += count
+		if err != nil {
+			// Not a failed deletion: the system is already gone from every listing.
+			// The rows that are left belong to a system id nobody references, and the
+			// orphan reaper collects them at the next maintenance pass, without waiting
+			// for the retention cut-off.
+			s.log.Warn("could not finish deleting the history of a deleted system: the orphan reaper will collect it",
+				"system_id", id, "deleted", deleted, "error", err)
+			return
+		}
+	}
+	s.log.Info("system history deleted",
+		"id", id, "rows", deleted, "took_ms", time.Since(began).Milliseconds())
+}
+
+// deleteSystemRow removes the system and the per system rows that are bounded by
+// design, inside the caller's transaction.
+func deleteSystemRow(tx *gorm.DB, id uint) error {
+	for _, model := range systemLinkModels {
+		if err := tx.Where("system_id = ?", id).Delete(model).Error; err != nil {
+			return fmt.Errorf("removing the rows of system %d: %w", id, err)
+		}
+	}
+	if err := tx.Delete(&models.System{}, id).Error; err != nil {
+		return fmt.Errorf("removing system %d: %w", id, err)
+	}
+	return nil
+}
+
+// deleteSystemCascade removes the samples too, inside the caller's transaction.
+//
+// It is only used where the work cannot be split: a delete pulled from a peer
+// advances the sync cursor in the same transaction (see applySystem in
+// sync_apply_entities.go), and no HTTP client is waiting for it.
+func deleteSystemCascade(tx *gorm.DB, id uint) error {
+	for _, model := range systemHistoryModels {
+		if err := tx.Where("system_id = ?", id).Delete(model).Error; err != nil {
+			return fmt.Errorf("removing the history of system %d: %w", id, err)
+		}
+	}
+	return deleteSystemRow(tx, id)
 }
 
 // RotateToken replaces the agent token of a system.

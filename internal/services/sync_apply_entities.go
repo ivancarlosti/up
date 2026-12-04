@@ -933,19 +933,12 @@ func (s *SyncService) applySystem(ctx context.Context, tx *gorm.DB, change model
 
 	if decision == models.ApplyDelete {
 		if current != nil && current.LocalID != 0 {
-			for _, model := range []any{
-				&models.SystemMetric{}, &models.SystemContainer{},
-				&models.SystemContainerMetric{}, &models.SystemSmart{},
-				&models.SystemLease{},
-				&models.SystemAlert{}, &models.SystemNotification{},
-			} {
-				if err := tx.WithContext(ctx).Where("system_id = ?", current.LocalID).
-					Delete(model).Error; err != nil {
-					return decision, fmt.Errorf("removing the history of system %d: %w", current.LocalID, err)
-				}
-			}
-			if err := tx.WithContext(ctx).Delete(&models.System{}, current.LocalID).Error; err != nil {
-				return decision, fmt.Errorf("removing system %d: %w", current.LocalID, err)
+			// The peer applied delete keeps everything in this transaction: the sync
+			// cursor advances with it (trackApplied), and no operator is waiting on a
+			// request. The HTTP path is the one that splits the work (see
+			// SystemService.Delete).
+			if err := deleteSystemCascade(tx.WithContext(ctx), current.LocalID); err != nil {
+				return decision, err
 			}
 		}
 		return decision, s.trackApplied(ctx, tx, change, 0, true)

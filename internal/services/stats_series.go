@@ -153,11 +153,13 @@ func (s *StatsService) Purge(ctx context.Context, before time.Time) (int64, erro
 // deleteInChunks removes the rows matching a condition `chunk` at a time and
 // returns how many it deleted.
 //
-// It is the shared primitive of the two unbounded deletions of the application:
-// the retention purge (a date range over every monitor) and the deletion of a
-// monitor's own history (a monitor id over every date). Both used to run as one
-// statement, and both are the reason a request or a boot step outlived the
-// driver's timeout while the server kept working on a lock nobody could wait for.
+// It is the shared primitive of the deletions that are unbounded: the heartbeat
+// retention purge (a date range over every row), the deletion of the history of a
+// monitor or a machine once its row is gone (an id over every date), and the reaper
+// of the history whose entity no longer exists (an anti-join over the table). They
+// all used to run as one statement, and that is the reason a request or a boot step
+// outlived the driver's timeout while the server kept working on a lock nobody
+// could wait for.
 func deleteInChunks(ctx context.Context, db *gorm.DB, model any, chunk int, condition string, args ...any) (int64, error) {
 	if chunk <= 0 {
 		chunk = purgeChunk

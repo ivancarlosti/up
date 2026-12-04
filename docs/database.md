@@ -1003,6 +1003,59 @@ A delete pulled from a peer (`sync_apply.go`) still removes everything in one
 transaction, cursor included, because the sync cursor must advance atomically with
 the change — no HTTP client is waiting for it.
 
+**Deleting a system** (`internal/services/system_write.go`) is the same two phases
+with a heavier tail:
+
+```sql
+-- phase one, one transaction
+DELETE FROM system_containers        WHERE system_id = ?;
+DELETE FROM system_smart             WHERE system_id = ?;
+DELETE FROM system_leases            WHERE system_id = ?;
+DELETE FROM system_alerts            WHERE system_id = ?;
+DELETE FROM system_notifications     WHERE system_id = ?;
+DELETE FROM systems                  WHERE id = ?;
+-- phase two, after the commit, in the background
+DELETE FROM system_metrics           WHERE system_id = ? LIMIT 5000;  -- repeated
+DELETE FROM system_container_metrics WHERE system_id = ? LIMIT 5000;  -- repeated
+```
+
+Phase one only removes rows whose count is bounded by design - one per container,
+one SMART report, one lease, one rule per metric, one link per channel - because
+the machine has to leave every listing, chart and alert at once. The samples are
+what makes the deletion long: `system_metrics` stores one row a minute (~43 000 at
+the 30-day default) and `system_container_metrics` one a minute **per container**
+(~2.1M for a machine with fifty containers, see `docs/hardware-monitoring.md` §7).
+They are deleted afterwards, in chunks, with no HTTP client waiting; the response
+is sent as soon as phase one commits. A delete applied from a peer
+(`sync_apply.go`) still removes everything in the transaction the sync cursor
+advances in (`deleteSystemCascade`), for the reason above.
+
+**Orphans of an interrupted deletion** (`internal/services/orphan_history.go`) are
+the residue neither phase can promise to finish: a background purge that is
+interrupted (a restart, a panic, the 15-minute cap, a database error) leaves rows
+that nothing records - and every retention purge is age based, so they would wait
+for the retention cut-off (30 or 180 days) and forever when it is `0`. The
+maintenance pass (boot + every 6 h) therefore ends with one anti-join per history
+table:
+
+```sql
+DELETE FROM heartbeats                 WHERE monitor_id NOT IN (SELECT id FROM monitors) LIMIT 5000; -- repeated
+DELETE FROM heartbeat_rollups          WHERE monitor_id NOT IN (SELECT id FROM monitors) LIMIT 5000; -- repeated
+DELETE FROM lighthouse_runs            WHERE monitor_id NOT IN (SELECT id FROM monitors) LIMIT 5000; -- repeated
+DELETE FROM system_metrics             WHERE system_id  NOT IN (SELECT id FROM systems)  LIMIT 5000; -- repeated
+DELETE FROM system_container_metrics   WHERE system_id  NOT IN (SELECT id FROM systems)  LIMIT 5000; -- repeated
+```
+
+A single-table `DELETE` with a subquery on the parent is the only anti-join MySQL
+lets us bound: a multi-table `DELETE ... LEFT JOIN parent ... WHERE parent.id IS
+NULL` cannot carry a `LIMIT`, and without one it holds its locks for as long as the
+table is big. Every one of those columns is the leading column of an index and the
+parent column is a primary key, so it is never `NULL` - the comparison cannot go
+unknown and quietly match nothing - which makes a pass over a healthy install one
+index-only scan per table that deletes nothing. An **empty** parent table means
+every history row is an orphan, which is exactly how the rows of a deleted entity
+are collected when the retention is `0`.
+
 **Web performance retention** (`settings.lighthouse_retention_days`, executed by
 the same boot + every 6 h pass; `LIGHTHOUSE_RETENTION_DAYS` is the fallback and
 the live value defaults to 30 days, `0` = keep forever):
