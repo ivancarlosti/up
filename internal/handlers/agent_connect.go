@@ -13,6 +13,18 @@ import (
 	"github.com/ivancarlosti/up/internal/i18n"
 )
 
+// agentHandshakeTimeout bounds the phase between the upgrade and the session
+// handover: authenticate, sign the challenge, receive the fingerprint, bind it.
+// It deliberately does not bound a session - Attach runs it on a background
+// context - so a value this short cannot truncate a live connection.
+//
+// The budget is one round trip plus a local ed25519 signature, so 3s is ~15x a
+// bad WAN path. The old 30s was a parking lot: an unauthenticated peer that
+// never answered held a socket, two goroutines and a query for half a minute,
+// and a handful of them per minute was enough to grow the connection count
+// without bound (plans/2026-12-05-agent-connect-hardening.md).
+const agentHandshakeTimeout = 3 * time.Second
+
 // agentConnect is the endpoint the Beszel agent dials
 // (docs/hardware-monitoring.md).
 //
@@ -51,7 +63,7 @@ func (h *Container) agentConnect(c *gin.Context) {
 	conn := beszel.NewConn(ws, h.Log)
 	defer conn.Close("connection finished")
 
-	connCtx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	connCtx, cancel := context.WithTimeout(c.Request.Context(), agentHandshakeTimeout)
 	defer cancel()
 
 	system, err := h.Systems.Authenticate(connCtx, token)
