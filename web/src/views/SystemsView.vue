@@ -4,11 +4,11 @@ import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import {
   Container as ContainerIcon,
+  Copy,
   HardDrive,
   KeyRound,
   Plus,
   RefreshCw,
-  RotateCcw,
   Search,
   Server,
 } from 'lucide-vue-next'
@@ -548,7 +548,7 @@ onBeforeUnmount(() => store.stopPolling())
         <div v-if="rotatedToken" class="flex items-start gap-2">
           <code class="flex-1 break-all rounded bg-muted px-2 py-1 font-mono text-[11px]">{{ rotatedToken }}</code>
           <Button variant="outline" size="icon" :aria-label="t('common.copy')" @click="copyRotated">
-            <RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+            <Copy class="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </div>
         <p v-if="rotatedToken" class="text-[11px] text-destructive">{{ t('systems.tokenWarning') }}</p>
