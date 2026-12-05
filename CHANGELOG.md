@@ -1,3 +1,11 @@
+## [10.14.1](https://github.com/ivancarlosti/up/compare/v10.14.0...v10.14.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **systems:** keep the agent KEY free of the trailing newline ([c4f11dc](https://github.com/ivancarlosti/up/commit/c4f11dc9a7d030d670bbbad041be191fd2b514c1))
+* **systems:** use the copy icon on the rotated token button ([34454b7](https://github.com/ivancarlosti/up/commit/34454b7eb821e20458314eefda8ddc106b5b34df))
+
 # [10.14.0](https://github.com/ivancarlosti/up/compare/v10.13.1...v10.14.0) (2026-12-05)
 
 
