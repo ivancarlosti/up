@@ -83,6 +83,15 @@ func (h Heartbeat) MarshalJSON() ([]byte, error) {
 // see). The retention policy deliberately does NOT prune it - a heartbeat that
 // expires must not erase what the node last saw - and it is bounded by the number
 // of monitors times the number of nodes by construction.
+//
+// The key is (monitor_id, node_id), and it answers both directions of the question,
+// so the table needs no secondary index: "the verdicts of these monitors" is a range
+// on the key, and "the verdicts of THIS node" - what the federated vote endpoint
+// publishes - is an equality on both columns, one probe per monitor, because the
+// node is a constant and the join drives from `monitors` (verified with EXPLAIN on
+// the reference schema). An index on `node_id` alone was measured and rejected: it
+// would be a write on a table that is updated by every check, for a lookup the key
+// already serves.
 type MonitorNodeState struct {
 	MonitorID uint   `gorm:"primaryKey;autoIncrement:false" json:"monitor_id"`
 	NodeID    string `gorm:"primaryKey;autoIncrement:false;size:64" json:"node_id"`

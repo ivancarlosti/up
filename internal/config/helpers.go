@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // ---------------------------------------------------------------------------
@@ -143,6 +144,35 @@ func (c *Config) AuthEnabled() bool { return c.AuthMethod != AuthMethodNone }
 // already reads and writes the same rows.
 func (c *Config) SyncEnabled() bool { return c.ClusterMode == ClusterModeFederated }
 
+// SyncVoteInterval is how often a node fetches the verdicts of its peers.
+//
+// CLUSTER_SYNC_VOTES_SECONDS wins when it is set; otherwise it is half of
+// CLUSTER_SYNC_SECONDS, which is what the pull loop always used (a verdict is only
+// worth anything while it is fresh, so waiting a whole configuration interval would
+// shrink the window the aggregation can use).
+//
+// The result is clamped to [1s, 60s]. The ceiling is the point of the accessor: the
+// aggregation drops a vote older than max(2 × monitor interval, 120 s), and a stored
+// vote is at least the tick plus one peer interval old when it is used, so a slower
+// tick would push a HEALTHY peer's vote past the window for part of every cycle.
+// The vote then counts as missing, `total` shrinks, and ALL_NODES_FAIL (`down ==
+// total`) reports a false DOWN. Clamping here is what makes
+// CLUSTER_SYNC_SECONDS=300 with a 30 s vote feed a safe combination, and it holds
+// even for a Config built without Validate.
+func (c *Config) SyncVoteInterval() time.Duration {
+	seconds := c.ClusterSyncVoteSeconds
+	if seconds <= 0 {
+		seconds = c.ClusterSyncSeconds / 2
+	}
+	if seconds < 1 {
+		seconds = 1
+	}
+	if seconds > 60 {
+		seconds = 60
+	}
+	return time.Duration(seconds) * time.Second
+}
+
 // SyncsNotifications reports whether the delivery channels and their links are
 // part of the synchronised configuration.
 func (c *Config) SyncsNotifications() bool {
@@ -203,6 +233,7 @@ func (c *Config) Summary() string {
 	if c.SyncEnabled() {
 		parts = append(parts,
 			fmt.Sprintf("sync_seconds=%d", c.ClusterSyncSeconds),
+			fmt.Sprintf("sync_votes_seconds=%d", int(c.SyncVoteInterval().Seconds())),
 			fmt.Sprintf("sync_batch=%d", c.ClusterSyncBatch),
 			fmt.Sprintf("sync_notifications=%t", c.ClusterSyncNotifications),
 		)

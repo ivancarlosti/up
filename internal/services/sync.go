@@ -148,6 +148,19 @@ func (s *SyncService) NextSyncTick() time.Duration {
 	return time.Duration(s.cfg.ClusterSyncSeconds) * time.Second
 }
 
+// NextVoteTick is how often the verdicts of the peers are fetched.
+//
+// It is Config.SyncVoteInterval - half the configuration interval unless
+// CLUSTER_SYNC_VOTES_SECONDS says otherwise, clamped so a vote can never age out of
+// the aggregation window before it is used. The clamp is what decouples the two
+// cadences safely: an operator can slow the configuration pull down to
+// CLUSTER_SYNC_SECONDS=300 without the vote feed going stale, because a stale vote
+// disappears from the aggregation as a MISSING vote and ALL_NODES_FAIL reads that as
+// a down monitor.
+func (s *SyncService) NextVoteTick() time.Duration {
+	return s.cfg.SyncVoteInterval()
+}
+
 // syncedEntities lists the entities this node publishes, in a stable order.
 func (s *SyncService) syncedEntities() []string {
 	out := make([]string, 0, len(models.SyncedEntities()))

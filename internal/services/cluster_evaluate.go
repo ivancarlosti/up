@@ -14,9 +14,20 @@ import (
 // the only consumer, so the aggregation does not have to know anything about the peer
 // protocol — and the sync service keeps the table bounded (its retention prune), while
 // freshness is decided by the monitor's window right below.
-func (s *ClusterService) peerVotes(ctx context.Context) ([]models.PeerVote, error) {
+//
+// The lookup is bounded by the monitors the caller is about to aggregate and by the
+// widest vote window of that batch. It used to be an unbounded Find of the whole
+// table, called once per stored heartbeat: on an installation of 1 799 monitors
+// checked every 60 s and 3 598 stored votes that read ~108 000 rows per second on
+// every node, to build a map of the monitors of one heartbeat.
+func (s *ClusterService) peerVotes(ctx context.Context, uuids []string, since time.Time) ([]models.PeerVote, error) {
+	if len(uuids) == 0 {
+		return nil, nil
+	}
 	var votes []models.PeerVote
-	if err := s.db.WithContext(ctx).Find(&votes).Error; err != nil {
+	if err := s.db.WithContext(ctx).
+		Where("monitor_uuid IN ? AND checked_at >= ?", uuids, since).
+		Find(&votes).Error; err != nil {
 		return nil, ErrInternal(err)
 	}
 	return votes, nil
@@ -95,13 +106,22 @@ func (s *ClusterService) EvaluateAll(ctx context.Context, monitors []*models.Mon
 	// (participation, the freshness window, the aggregation) is untouched, so a shared
 	// and a federated cluster decide with the same code and the same tests.
 	if s.Federated() {
-		peerVotes, err := s.peerVotes(ctx)
+		// Bounded by the batch being aggregated and by the widest window it uses:
+		// a verdict outside the window is dropped further down anyway, and reading
+		// the rows of other monitors is pure waste on a path that runs once per
+		// stored heartbeat.
+		byUUID := make(map[string]uint, len(monitors))
+		uuids := make([]string, 0, len(monitors))
+		for _, monitor := range monitors {
+			if monitor.UUID == "" {
+				continue
+			}
+			byUUID[monitor.UUID] = monitor.ID
+			uuids = append(uuids, monitor.UUID)
+		}
+		peerVotes, err := s.peerVotes(ctx, uuids, now.Add(-maxWindow))
 		if err != nil {
 			return nil, nil, err
-		}
-		byUUID := make(map[string]uint, len(monitors))
-		for _, monitor := range monitors {
-			byUUID[monitor.UUID] = monitor.ID
 		}
 		for _, vote := range peerVotes {
 			localID, ok := byUUID[vote.MonitorUUID]

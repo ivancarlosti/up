@@ -540,7 +540,6 @@ CREATE TABLE `notifications` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci
 
 CREATE TABLE `peer_votes` (
-  `id` bigint(20) unsigned NOT NULL AUTO_INCREMENT,
   `monitor_uuid` varchar(36) NOT NULL,
   `node_id` varchar(64) NOT NULL,
   `status` bigint(20) NOT NULL,
@@ -549,8 +548,7 @@ CREATE TABLE `peer_votes` (
   `important` tinyint(1) NOT NULL DEFAULT 0,
   `checked_at` datetime(3) DEFAULT NULL,
   `fetched_at` datetime(3) DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `idx_peer_votes` (`monitor_uuid`,`node_id`)
+  PRIMARY KEY (`monitor_uuid`,`node_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_uca1400_ai_ci
 
 CREATE TABLE `settings` (
@@ -745,7 +743,20 @@ Notes on the generated DDL:
   measure **both** runs, so `database.Migrate` replaces the key with an explicit,
   idempotent `ALTER TABLE ... DROP PRIMARY KEY, ADD PRIMARY KEY (monitor_id,
   strategy)` (`internal/database/lighthouse_strategy.go`). It runs on every boot
-  and matches nothing once the key is the new one.
+  and matches nothing once the key is the new one. `peer_votes` needs the same
+  treatment in the opposite direction
+  (`internal/database/peer_vote_key.go`): it used to be keyed by a surrogate
+  `id` with a `UNIQUE` index on `(monitor_uuid, node_id)`, and the pair is now the
+  key.
+- **A surrogate `AUTO_INCREMENT` key on a table that is UPSERTed is not free.** MySQL
+  allocates the auto-increment value *before* it discovers the row is a duplicate, so
+  every redundant `INSERT … ON DUPLICATE KEY UPDATE` burns an id, and with the
+  clustered index on `id` the unchanged row is deleted from the middle of the B-tree
+  and appended at its right edge. The federated vote loop rewrites
+  `nodes × monitors` rows on every tick (3 598 rows every 7.5 s on the reference
+  deployment), which burned 35.5 M ids and a whole core. Keying the table by
+  `(monitor_uuid, node_id)` makes each write an in-place update; see
+  [../plans/2026-12-05-federated-vote-write-amplification.md](../plans/2026-12-05-federated-vote-write-amplification.md).
 
 ### 3.1 Synchronisation tables (federated mode)
 
@@ -761,7 +772,7 @@ Notes on the generated DDL:
 | `sync_conflicts` | `id`, `entity`, `uuid`, `kept_origin`, `kept_revision`, `lost_origin`, `lost_revision`, `detected_at` |
 | `sync_pending_links` | `entity` + `uuid` + `kind` + `missing_uuid` (unique), the reference that arrived before its target, with `attempts`, `last_attempt_at`, `created_at` |
 | `sync_dead_letters` | `peer_node_id` + `change_id` (unique), `entity`, `uuid`, `payload_hash`, `attempts`, `skipped`, `last_error`, `created_at`, `updated_at` |
-| `peer_votes` | `monitor_uuid` + `node_id` (unique), `status`, `latency_ms`, `message`, `important`, `checked_at`, `fetched_at` |
+| `peer_votes` | `monitor_uuid` + `node_id` (composite PK), `status`, `latency_ms`, `message`, `important`, `checked_at`, `fetched_at` |
 
 ## 4. `monitors.config` (JSON) fields
 

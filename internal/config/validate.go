@@ -210,6 +210,21 @@ func (c *Config) validate() []string {
 	if c.ClusterSyncBatch > 5000 {
 		c.ClusterSyncBatch = 5000
 	}
+	// The votes have their own ceiling, and it is a correctness bound rather than a
+	// taste one. A verdict is dropped by the aggregation once it is older than the
+	// monitor's window - max(2 × interval, 120 s) - and a stored vote is at least a
+	// tick plus one peer interval old by the time it is used. A tick above a minute
+	// therefore pushes a healthy peer's vote past the window for part of every
+	// cycle; the vote then counts as missing, `total` shrinks, and with
+	// ALL_NODES_FAIL (`down == total`) that is a false DOWN. Clamping here is what
+	// lets an operator slow the configuration pull down to 300 s without having to
+	// know this arithmetic.
+	if c.ClusterSyncVoteSeconds < 0 {
+		c.ClusterSyncVoteSeconds = 0
+	}
+	if c.ClusterSyncVoteSeconds > 60 {
+		c.ClusterSyncVoteSeconds = 60
+	}
 	if c.ClusterSyncManifestSeconds < 60 {
 		c.ClusterSyncManifestSeconds = 60
 	}

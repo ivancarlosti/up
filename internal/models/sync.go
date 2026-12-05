@@ -353,10 +353,17 @@ func (SyncDeadLetter) TableName() string { return "sync_dead_letters" }
 // This is what lets a federated cluster evaluate a status strategy without a shared
 // heartbeats table: every node publishes its own verdicts, fetches the peers', and
 // merges both before aggregating.
+//
+// The pair IS the key. It used to carry a surrogate `id` with a unique index on
+// (monitor_uuid, node_id), which cost far more than it looked: MySQL hands out the
+// auto-increment value before it discovers the row is a duplicate, so every
+// redundant upsert burned an id, and the clustered index on `id` turned a table of
+// 3598 rows into 3598 right-edge inserts plus 3598 middle deletes on every pull.
+// Keying by the pair makes each write an in-place update of the row it replaces.
+// See plans/2026-12-05-federated-vote-write-amplification.md.
 type PeerVote struct {
-	ID          uint   `gorm:"primaryKey" json:"id"`
-	MonitorUUID string `gorm:"size:36;not null;uniqueIndex:idx_peer_votes,priority:1" json:"monitor_uuid"`
-	NodeID      string `gorm:"size:64;not null;uniqueIndex:idx_peer_votes,priority:2" json:"node_id"`
+	MonitorUUID string `gorm:"primaryKey;size:36" json:"monitor_uuid"`
+	NodeID      string `gorm:"primaryKey;size:64" json:"node_id"`
 
 	Status    HeartbeatStatus `gorm:"not null" json:"status"`
 	LatencyMS int64           `json:"latency_ms"`

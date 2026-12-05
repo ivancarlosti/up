@@ -207,10 +207,21 @@ federated mode each node publishes its own verdicts and reads the peers':
 | Piece | Design |
 |---|---|
 | Published | `GET /api/cluster/sync/votes` returns, per monitor uuid, the latest heartbeat of *that node only*: `{status, latency_ms, message, checked_at, important}` |
-| Stored | `peer_votes(monitor_uuid, node_id, status, latency_ms, message, checked_at, fetched_at)` |
-| Fetched | the same loop as the changes pull (or every `CLUSTER_SYNC_SECONDS / 2` for a fresher vote) |
+| Stored | `peer_votes(monitor_uuid, node_id, status, latency_ms, message, checked_at, fetched_at)`, keyed by `(monitor_uuid, node_id)` — the pair *is* the primary key, so re-storing a verdict is an in-place update and never a new row |
+| Fetched | the same loop as the changes pull, on its own cadence: `CLUSTER_SYNC_VOTES_SECONDS`, default half of `CLUSTER_SYNC_SECONDS` and capped at 60 s (§13) |
 | Freshness | unchanged: `voteWindow(monitor)` = `max(2 × interval, 120 s)` |
 | Merged | a federated implementation of `EvaluateAll` merges local heartbeats + `peer_votes` and calls the **unchanged** `AggregateVotes` pure function |
+
+The vote feed is the one part of the loop that rewrites a whole table on every tick
+(`nodes × monitors` rows, all of them unchanged most of the time), so it is written
+in chunks of 500 rows per statement and read back bounded by the batch being
+evaluated: the aggregation used to `Find` the entire table once per stored
+heartbeat. The two cadences are separate switches because a verdict is only useful
+while it is fresh, and the vote tick is therefore capped — a vote older than the
+window is not a late vote, it is a **missing** one, and `ALL_NODES_FAIL`
+(`down == total`) reads a missing vote as a down monitor. Slowing the configuration
+pull down to 300 s is safe precisely because the vote feed keeps its own 60 s
+ceiling.
 
 Because `AggregateVotes` is untouched, every existing strategy test
 (`cluster_evaluate_test.go`) keeps its meaning, and `VoteProvider` /
@@ -581,6 +592,7 @@ Deletes keep today's hard-delete semantics; the tombstone lives in
 | `CLUSTER_MODE` | `shared` | `shared` (every node points at the same database) or `federated` (one independent database per node, section 2). The default keeps an existing deployment untouched (section 20) |
 | `CLUSTER_PEER_API` | `false` | enables the signed peer API and the peer ping loop. Independent of `CLUSTER_MODE` on purpose — it works in shared mode too, where it cross-checks liveness over HTTP instead of trusting a shared row. Federated mode **requires** it (`internal/config/validate.go`) |
 | `CLUSTER_SYNC_SECONDS` | `15` | pull interval per peer |
+| `CLUSTER_SYNC_VOTES_SECONDS` | `0` | how often the peer verdicts are fetched. `0` derives it: half of `CLUSTER_SYNC_SECONDS`, clamped to `[1, 60]`. The ceiling is a correctness bound, not a preference — a vote older than `voteWindow` counts as missing, and `ALL_NODES_FAIL` turns a missing vote into a down monitor. Setting it explicitly is what makes `CLUSTER_SYNC_SECONDS=300` safe (§6) |
 | `CLUSTER_SYNC_BATCH` | `500` | maximum changes per pull |
 | `CLUSTER_SYNC_MANIFEST_SECONDS` | `600` | healing/reconcile pass |
 | `CLUSTER_SYNC_TOMBSTONE_DAYS` | `30` | tombstone retention before a full resync is required |
@@ -1016,6 +1028,26 @@ nodes ran with two databases throughout.
     the second: `learned a cluster node from a peer` once, the row `online` on the
     next ping, and the peer table, the vote count and the pull from it all present
     without touching either of the other nodes.
+
+21. **The vote feed has its own cadence, and its own ceiling.** §6 said the verdicts
+    are fetched every `CLUSTER_SYNC_SECONDS / 2`. That is still the default, but the
+    number is now `CLUSTER_SYNC_VOTES_SECONDS` (0 = derive it) clamped to `[1, 60]`.
+    The reason is arithmetic, not taste: `AggregateVotes` drops a vote older than
+    `voteWindow` = `max(2 × interval, 120 s)`, a stored vote is at least a tick plus
+    one peer interval old when it is used, and a vote that is dropped is a **missing**
+    vote — `ALL_NODES_FAIL` requires `down == total`, so a single real failure plus
+    two healthy-but-stale votes is a false DOWN and a page. That is why
+    `CLUSTER_SYNC_SECONDS=300` used to be unsafe despite looking like a harmless way
+    to cut the load, and why the ceiling lives in `Config.SyncVoteInterval` (so it
+    holds for a `Config` built without `Validate`) rather than in the docs. Related,
+    same cause: `peer_votes` is now keyed by `(monitor_uuid, node_id)` instead of a
+    surrogate `id`, the pull writes 500 verdicts per statement instead of one, the
+    aggregation reads the rows of the batch it is evaluating instead of the whole
+    table once per heartbeat, `ServeVotes` reads `monitor_node_states` (a primary key
+    probe per monitor, no extra index) instead of correlating over `heartbeats`, and
+    the retention prune
+    moved to the 6-hourly housekeeping pass. The protocol, the payload and every
+    aggregation rule are untouched.
 
 ## 23. Exit criteria: what has been verified
 

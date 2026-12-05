@@ -140,6 +140,16 @@ type Config struct {
 	ClusterSyncSeconds int
 	// ClusterSyncBatch caps how many changes one pull may carry.
 	ClusterSyncBatch int
+	// ClusterSyncVoteSeconds is how often a node fetches the verdicts of its
+	// peers (the votes the cluster status strategies aggregate). 0 - the default -
+	// means half of ClusterSyncSeconds, which is what the loop always used: a
+	// verdict is only worth anything while it is fresh, so waiting a whole
+	// configuration interval for it shrinks the window the aggregation can use.
+	// It exists so the two cadences can be tuned apart: a 300 s configuration pull
+	// with a 30 s vote feed is a supported combination. The ceiling of 60 s is
+	// enforced in Validate because a slower tick would let a healthy peer's vote
+	// age out of the window and read as a missing verdict.
+	ClusterSyncVoteSeconds int
 	// ClusterSyncManifestSeconds is how often the checksums are compared to
 	// detect a divergence the incremental path missed.
 	ClusterSyncManifestSeconds int
@@ -259,6 +269,7 @@ func Load() (*Config, error) {
 		ClusterNotifyElection:         strings.ToLower(strings.TrimSpace(env("CLUSTER_NOTIFY_ELECTION", NotifyElectionLeader))),
 		ClusterSyncSeconds:            envInt("CLUSTER_SYNC_SECONDS", 15),
 		ClusterSyncBatch:              envInt("CLUSTER_SYNC_BATCH", 500),
+		ClusterSyncVoteSeconds:        envInt("CLUSTER_SYNC_VOTES_SECONDS", 0),
 		ClusterSyncManifestSeconds:    envInt("CLUSTER_SYNC_MANIFEST_SECONDS", 600),
 		ClusterSyncTombstoneDays:      envInt("CLUSTER_SYNC_TOMBSTONE_DAYS", 30),
 		ClusterSyncNotifications:      mustBool("CLUSTER_SYNC_NOTIFICATIONS", false),

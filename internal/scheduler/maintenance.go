@@ -59,16 +59,16 @@ func (s *Scheduler) StartMaintenance(ctx context.Context) {
 	if s.sync != nil && s.sync.Enabled() {
 		pull = time.NewTicker(s.sync.NextSyncTick())
 		pullC = pull.C
-		// The verdicts are fetched twice as often as the configuration: a peer's vote is
-		// only worth anything while it is fresh, so waiting a whole sync interval for it
-		// would shrink the window the aggregation can use.
-		votesEvery := s.sync.NextSyncTick() / 2
-		if votesEvery < time.Second {
-			votesEvery = time.Second
-		}
-		votes = time.NewTicker(votesEvery)
+		// The verdicts have their own cadence, clamped so a vote can never age out
+		// of the aggregation window before it is used (see SyncService.NextVoteTick):
+		// the configuration can be pulled every few minutes while the peer verdicts
+		// stay fresh.
+		votes = time.NewTicker(s.sync.NextVoteTick())
 		votesC = votes.C
-		s.log.Info("federated synchronisation started", "node_id", s.cfg.NodeID, "every", s.sync.NextSyncTick())
+		s.log.Info("federated synchronisation started",
+			"node_id", s.cfg.NodeID,
+			"every", s.sync.NextSyncTick(),
+			"votes_every", s.sync.NextVoteTick())
 	}
 
 	s.wg.Add(1)
@@ -327,6 +327,16 @@ func (s *Scheduler) purgeRetention(ctx context.Context) {
 		case deleted > 0:
 			s.log.Info("sync history prune finished",
 				"deleted", deleted, "older_than_days", s.cfg.ClusterSyncTombstoneDays)
+		}
+		// The verdicts of the peers are a cache of the last few minutes, kept for a
+		// day only so "this peer stopped reporting" stays distinguishable from "it
+		// reported this long ago". This pass is where they expire; the pull loop
+		// used to sweep them on every tick.
+		switch deleted, err := s.sync.PruneVotes(ctx); {
+		case err != nil:
+			s.log.Error("stored verdict prune failed", "error", err)
+		case deleted > 0:
+			s.log.Info("stored verdict prune finished", "deleted", deleted)
 		}
 	}
 
