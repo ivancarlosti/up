@@ -147,7 +147,13 @@ async function save(): Promise<void> {
         <p v-if="keyError" class="mt-2 text-xs text-destructive">{{ keyError }}</p>
         <div v-else-if="agentKey" class="mt-2 flex items-start gap-2">
           <code class="flex-1 break-all rounded bg-muted px-2 py-1 font-mono text-[11px]">{{ agentKey.key }}</code>
-          <Button type="button" variant="outline" size="icon" :aria-label="t('common.copy')" @click="copy(agentKey.key)">
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            :aria-label="t('common.copy')"
+            @click="copy(agentKey.key.trim())"
+          >
             <Copy class="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </div>

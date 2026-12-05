@@ -41,6 +41,20 @@ func TestHostSignerIsStableAcrossProcesses(t *testing.T) {
 	}
 }
 
+// TestHostPublicKeyIsASingleLine pins the shape of the KEY value: the operator
+// copies it into an environment variable and into the docker line, where the
+// newline MarshalAuthorizedKey appends would reach the clipboard and read as a
+// broken line.
+func TestHostPublicKeyIsASingleLine(t *testing.T) {
+	key := HostPublicKey(mustSignerFor(t, "shared-cluster-key"))
+	if strings.ContainsAny(key, "\r\n") {
+		t.Fatalf("the KEY value must be one line: %q", key)
+	}
+	if strings.TrimSpace(key) != key {
+		t.Fatalf("the KEY value must not carry padding: %q", key)
+	}
+}
+
 // TestVersionGate pins the >= 0.18 decision: an agent older than the envelope
 // this package speaks would be misread, so it is refused with a message.
 func TestVersionGate(t *testing.T) {

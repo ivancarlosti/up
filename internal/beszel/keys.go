@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"fmt"
+	"strings"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -45,8 +46,13 @@ func HostSigner(clusterKey string) (ssh.Signer, error) {
 
 // HostPublicKey renders the signer as the authorized_keys line the operator
 // pastes into the agent KEY variable.
+//
+// MarshalAuthorizedKey terminates the line for an authorized_keys file; here the
+// value is assigned to KEY and embedded in the docker command, so the terminator
+// is dropped. A trailing newline would otherwise travel into the clipboard and
+// split the quoted -e KEY="..." of the install line in two.
 func HostPublicKey(signer ssh.Signer) string {
-	return string(ssh.MarshalAuthorizedKey(signer.PublicKey()))
+	return strings.TrimSpace(string(ssh.MarshalAuthorizedKey(signer.PublicKey())))
 }
 
 // SignToken produces the signature the agent expects in FingerprintRequest.
