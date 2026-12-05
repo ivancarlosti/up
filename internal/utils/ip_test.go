@@ -102,4 +102,3 @@ func TestNetworkKeyAggregatesIPv6PerSubnet(t *testing.T) {
 		t.Error("two different /64 must not share a key")
 	}
 }
-

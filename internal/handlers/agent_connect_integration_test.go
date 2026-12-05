@@ -26,6 +26,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -443,3 +444,79 @@ func TestAgentCapacityAnswers503(t *testing.T) {
 	}
 }
 
+// statementCounter counts the statements gorm runs, through a callback on the same
+// handle the service uses: the property under test ("an unknown token costs no
+// query") cannot be observed from the response alone.
+type statementCounter struct {
+	mu      sync.Mutex
+	queries int
+}
+
+// attach registers the counting callbacks on a database handle.
+func (c *statementCounter) attach(db *gorm.DB) {
+	record := func(*gorm.DB) {
+		c.mu.Lock()
+		c.queries++
+		c.mu.Unlock()
+	}
+	db.Callback().Query().Register("test:count_query", record)
+	db.Callback().Create().Register("test:count_create", record)
+	db.Callback().Update().Register("test:count_update", record)
+	db.Callback().Delete().Register("test:count_delete", record)
+	db.Callback().Row().Register("test:count_row", record)
+	db.Callback().Raw().Register("test:count_raw", record)
+}
+
+// count returns how many statements have run so far.
+func (c *statementCounter) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.queries
+}
+
+// TestAgentRejectsUnknownPrefixBeforeUpgrade pins the cheapest refusal: a token
+// whose prefix is stored nowhere answers 401 without an upgrade, and a repeat
+// attempt costs no query at all - which is what makes a flood of made up tokens
+// free instead of one SELECT each.
+func TestAgentRejectsUnknownPrefixBeforeUpgrade(t *testing.T) {
+	harness := newScratchHarness(t)
+	// One real system, so the set of prefixes has something in it.
+	harness.createSystem(t, "prefix-"+time.Now().UTC().Format("150405.000000"))
+
+	// A stored row without a prefix disables the filter (a system created before
+	// token_prefix existed): that is the documented rule, so there is nothing to
+	// assert in that state - the comparison below would be about a filter that is
+	// deliberately off.
+	ctx := context.Background()
+	if harness.systems.KnownAgentPrefix(ctx, "zzzzzz") {
+		t.Skip("the prefix filter is degraded: the scratch table holds a system without a token prefix")
+	}
+
+	counter := &statementCounter{}
+	counter.attach(harness.db)
+	before := counter.count()
+	for attempt := 0; attempt < 6; attempt++ {
+		ws, response, err := harness.agentDial(t, "not-a-real-token", "0.21.1")
+		if err == nil {
+			ws.Close()
+			t.Fatalf("attempt %d: an unknown token was upgraded", attempt)
+		}
+		if response == nil || response.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("attempt %d: response = %v, want 401", attempt, response)
+		}
+	}
+	if spent := counter.count() - before; spent != 0 {
+		t.Fatalf("six unknown tokens spent %d statements, want 0", spent)
+	}
+}
+
+// TestAgentAcceptsThePrefixOfAStoredToken is the other half: the filter must not
+// refuse a token that exists, and the invalidation of a create is what makes it
+// known immediately instead of at the next TTL.
+func TestAgentAcceptsThePrefixOfAStoredToken(t *testing.T) {
+	harness := newScratchHarness(t)
+	view := harness.createSystem(t, "known-"+time.Now().UTC().Format("150405.000000"))
+	if !harness.systems.KnownAgentPrefix(context.Background(), view.Token[:6]) {
+		t.Fatal("a system created by this node must be known at once")
+	}
+}

@@ -144,6 +144,9 @@ func (s *SystemService) Create(ctx context.Context, input SystemInput) (*SystemV
 		return nil, AsAPIError(err)
 	}
 	s.publish("system.created", map[string]any{"id": system.ID, "uuid": system.UUID})
+	// The new token must be usable at once: the prefix filter reads the table
+	// again on the next agent attempt instead of at the next TTL.
+	s.InvalidateAgentPrefixes()
 	view, err := s.Get(ctx, system.ID)
 	if err != nil {
 		return nil, err
@@ -246,6 +249,8 @@ func (s *SystemService) Delete(ctx context.Context, id uint) error {
 		return AsAPIError(err)
 	}
 	s.log.Info("system deleted", "id", id, "name", system.Name)
+	// The prefix of the deleted machine is gone: drop it from the filter.
+	s.InvalidateAgentPrefixes()
 	// The response does not wait for the samples: they are invisible through the
 	// API either way (the row that gave them a meaning is gone).
 	go s.purgeSystemHistory(ctx, id)
@@ -379,6 +384,8 @@ func (s *SystemService) RotateToken(ctx context.Context, id uint) (*SystemView, 
 		return nil, AsAPIError(err)
 	}
 	s.Detach(id, "the agent token was rotated")
+	// The old prefix is gone and the new one must work at once.
+	s.InvalidateAgentPrefixes()
 	view, err := s.Get(ctx, id)
 	if err != nil {
 		return nil, err

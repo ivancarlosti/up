@@ -41,9 +41,10 @@ const agentHandshakeTimeout = 3 * time.Second
 // WebSocket close with a reason ends up verbatim in its log ("invalid token"),
 // which is what someone debugging a new machine actually needs.
 //
-// What runs before the upgrade is only what is free: the cooldown and the
-// session ceiling of the guard. They refuse an attempt that has already failed
-// too often, so a broken agent or a flood stops costing a socket at all.
+// What runs before the upgrade is only what is cheap: the prefix filter (a lookup
+// in an in-memory set), the cooldown and the session ceiling of the guard. They
+// refuse an attempt that cannot authenticate or has already failed too often, so a
+// flood stops costing a socket at all.
 func (h *Container) agentConnect(c *gin.Context) {
 	if h.Systems == nil {
 		c.String(http.StatusServiceUnavailable, "hardware monitoring is not enabled")
@@ -53,12 +54,25 @@ func (h *Container) agentConnect(c *gin.Context) {
 	agentVersion := c.GetHeader("X-Beszel")
 	clientIP := c.ClientIP()
 
+	// A token whose prefix is not stored here cannot authenticate, so the attempt
+	// is refused before the upgrade: an unknown token then costs no socket, no
+	// goroutine and no query, which is the whole point of the filter
+	// (services/system_prefixes.go). The answer is a plain 401 because there is no
+	// WebSocket to close yet, so the agent log shows "unexpected status" instead of
+	// a reason - that is why the known prefix case still upgrades.
+	prefix := h.Systems.AgentPrefix(token)
+	if !h.Systems.KnownAgentPrefix(c.Request.Context(), prefix) {
+		h.Log.Debug("agent refused: unknown token prefix", "remote", clientIP)
+		api.WriteError(c, http.StatusUnauthorized, i18n.CodeSystemAgentAuth, "unknown agent token")
+		return
+	}
+
 	// The guard runs before the upgrade, so a key that keeps failing is refused
 	// without spending a socket: the cooldown is what turns "retry forever" into
 	// "retry in a minute", and the ceiling is what keeps a crowd of keys from
 	// exhausting the file descriptors of the process
 	// (services/system_guard.go, plans/2026-12-05-agent-connect-hardening.md).
-	key := h.Systems.AgentKey(h.Systems.AgentPrefix(token), clientIP)
+	key := h.Systems.AgentKey(prefix, clientIP)
 	switch verdict := h.Systems.AdmitAgent(key); verdict.Kind {
 	case services.AgentCoolingDown:
 		retryAfter := secondsAtLeastOne(verdict.RetryAfter)

@@ -207,4 +207,3 @@ func (s *SystemService) AgentFailed(key string) {
 
 // AgentSucceeded forgets the failures of a key that is now connected.
 func (s *SystemService) AgentSucceeded(key string) { s.guard.Succeeded(key) }
-

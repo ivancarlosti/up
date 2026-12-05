@@ -34,6 +34,9 @@ type SystemService struct {
 	// guard bounds what the agent endpoint will do: cooldown per key and a
 	// ceiling of live sessions (system_guard.go).
 	guard agentGuard
+	// prefixes is the set of the token prefixes stored here: the filter that
+	// refuses an unknown token before the upgrade (system_prefixes.go).
+	prefixes agentPrefixIndex
 	// observations memoises what the peers report about the machines they own
 	// (system_federation.go): one fan out per page refresh instead of three.
 	observations observationCache

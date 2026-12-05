@@ -165,4 +165,3 @@ func TestAgentKeyNamesTheTokenAndTheNetwork(t *testing.T) {
 		t.Errorf("a missing token must key on the empty prefix, got %q", prefix)
 	}
 }
-

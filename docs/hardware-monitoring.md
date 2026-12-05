@@ -51,6 +51,27 @@ contract: renumbering one would make an older agent decode the wrong shape).
 Agents **older than 0.18** are refused at the handshake with a readable reason,
 because that is the release whose response envelope this build speaks.
 
+### 1.1 What the hub refuses before the handshake
+
+The endpoint is reachable without a credential, so it answers some attempts with
+an HTTP status instead of a WebSocket close (`internal/handlers/agent_connect.go`,
+`internal/services/system_guard.go` and `system_prefixes.go`):
+
+| Answer | Cause | What the agent log shows |
+|---|---|---|
+| `401 ERR_SYSTEM_AGENT_AUTH` | the token prefix is stored on no system of this node (it does not exist, or it was deleted) | `unexpected status 401` |
+| `429 ERR_RATE_LIMITED` + `Retry-After` | five failures in a minute for that token and network | `unexpected status 429` |
+| `503 ERR_SYSTEM_AGENT_BUSY` + `Retry-After: 10` | the node holds `SECURITY_AGENT_MAX_SESSIONS` connections | `unexpected status 503` |
+
+A *known* token that is wrong still upgrades and is closed with `invalid token`,
+because that reason is the one an operator needs while rotating credentials. The
+handshake has 3 seconds to complete: a machine whose network cannot answer in that
+window is refused, and the reason is in the log as `agent handshake failed`.
+
+The prefix filter is fed by this node's own writes, so a system created or rotated
+here connects at once. One created on a **peer** is accepted within 30 seconds (the
+TTL of the set), which is well inside the 10 second retry of the agent.
+
 ## 2. Setting a machine up
 
 1. **Systems → Add system**. The dialog shows two things:
