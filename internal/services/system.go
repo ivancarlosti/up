@@ -31,6 +31,9 @@ type SystemService struct {
 	alerts *SystemAlertService
 	// agents holds the live connections (system_agent.go).
 	agents *agentRegistry
+	// guard bounds what the agent endpoint will do: cooldown per key and a
+	// ceiling of live sessions (system_guard.go).
+	guard agentGuard
 	// observations memoises what the peers report about the machines they own
 	// (system_federation.go): one fan out per page refresh instead of three.
 	observations observationCache
@@ -38,7 +41,15 @@ type SystemService struct {
 
 // NewSystemService builds the hardware monitoring service.
 func NewSystemService(db *gorm.DB, cfg *config.Config, log *slog.Logger) *SystemService {
-	return &SystemService{db: db, cfg: cfg, log: log, agents: newAgentRegistry()}
+	maxSessions := 0
+	if cfg != nil {
+		maxSessions = cfg.SecurityAgentMaxSessions
+	}
+	return &SystemService{
+		db: db, cfg: cfg, log: log,
+		agents: newAgentRegistry(),
+		guard:  newAgentGuard(maxSessions),
+	}
 }
 
 // SetPublisher injects the real time publisher.

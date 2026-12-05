@@ -65,11 +65,38 @@ Key properties:
 |---|---|---|
 | `POST /api/auth/login` | `SECURITY_LOGIN_RATE_LIMIT` | 20 requests/minute per IP |
 | `/api/public/*` and `/api/v1/*` | `SECURITY_PUBLIC_RATE_LIMIT` | 240 requests/minute per IP |
+| `GET /api/beszel/agent-connect` | `SECURITY_PUBLIC_RATE_LIMIT`, `SECURITY_AGENT_MAX_SESSIONS` | 240 requests/minute per IP, 200 concurrent sessions |
 
 A token bucket per client address (in memory, no external dependency). Exceeding
 the limit answers `429 ERR_RATE_LIMITED` with `Retry-After: 60`. Because the
 buckets are per process, a multi node deployment behind a load balancer should
 prefer the proxy's own rate limiting (Traefik/Nginx) for global limits.
+
+### 3.1 The agent handshake
+
+`/api/beszel/agent-connect` is the one path a stranger can reach without a
+credential, and the only one where holding a socket open costs the process
+nothing to ask for. Beyond the bucket above it carries three bounds of its own
+(`internal/services/system_guard.go`, `internal/handlers/agent_connect.go`):
+
+| Bound | Value | Answer |
+|---|---|---|
+| handshake deadline | 3 s | a peer that never answers the fingerprint challenge is closed, so it cannot park a socket |
+| cooldown | 5 failures in a minute, then 1 minute | `429 ERR_RATE_LIMITED` + `Retry-After`, before the upgrade |
+| concurrent sessions | `SECURITY_AGENT_MAX_SESSIONS` (200) | `503 ERR_SYSTEM_AGENT_BUSY` + `Retry-After: 10` |
+
+The cooldown key is the token prefix plus the network of the client: one IPv4
+address, or the /64 of an IPv6 one (`utils.NetworkKey`), because a subscriber is
+handed a whole /64 and rotates through it. Every monitored machine holds one
+session slot for as long as it is connected, so the ceiling has to sit above the
+size of the fleet.
+
+Both bounds are per key and per address, which means they depend on
+`APP_TRUST_PROXY`: with the proxy untrusted every agent looks like the proxy's
+address, the bucket above is shared by the whole fleet, and one broken machine
+would cool down every other. `docs/reverse-proxy.md` §4.1 also shows how to bound
+the path at the edge, which is the layer that keeps the flood from ever reaching
+the process.
 
 ## 4. Public API tokens
 

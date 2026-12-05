@@ -227,6 +227,12 @@ type Config struct {
 	SecurityBypassIPRules        bool
 	SecurityLoginRateLimit       int
 	SecurityPublicRateLimit      int
+	// SecurityAgentMaxSessions is the number of agent connections this node
+	// accepts at once. An agent holds one slot for the whole session, so the
+	// ceiling has to fit the fleet: one machine per slot plus a margin. It is
+	// the last line of defence of /api/beszel/agent-connect, so the default is
+	// generous and a flood is stopped by the cooldown long before this.
+	SecurityAgentMaxSessions int
 }
 
 // Load reads the environment (optionally from a .env file), validates it and
@@ -291,6 +297,7 @@ func Load() (*Config, error) {
 		SecurityBypassIPRules:         mustBool("SECURITY_BYPASS_IP_RULES", false),
 		SecurityLoginRateLimit:        envInt("SECURITY_LOGIN_RATE_LIMIT", 20),
 		SecurityPublicRateLimit:       envInt("SECURITY_PUBLIC_RATE_LIMIT", 240),
+		SecurityAgentMaxSessions:      envInt("SECURITY_AGENT_MAX_SESSIONS", 200),
 	}
 
 	// The channel synchronisation default depends on the mode: federated mode

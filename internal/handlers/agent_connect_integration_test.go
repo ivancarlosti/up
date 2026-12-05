@@ -56,6 +56,13 @@ type scratchHarness struct {
 // newScratchHarness opens the scratch database and starts the agent endpoint.
 func newScratchHarness(t *testing.T) *scratchHarness {
 	t.Helper()
+	return newScratchHarnessWith(t, nil)
+}
+
+// newScratchHarnessWith is the same wiring with a hook to change the configuration
+// (the ceiling of concurrent agents, for instance) before the service is built.
+func newScratchHarnessWith(t *testing.T, tune func(*config.Config)) *scratchHarness {
+	t.Helper()
 	dsn := os.Getenv("UP_SCRATCH_DSN")
 	if dsn == "" {
 		t.Skip("UP_SCRATCH_DSN is not set")
@@ -74,6 +81,9 @@ func newScratchHarness(t *testing.T) *scratchHarness {
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	cfg := &config.Config{NodeID: "up-agent-e2e", NodeName: "e2e", AppURL: "http://127.0.0.1:0"}
+	if tune != nil {
+		tune(cfg)
+	}
 	settings := services.NewSettingService(db, cfg, log)
 	cluster := services.NewClusterService(db, cfg, log, settings, services.NewStatsService(db))
 	systems := services.NewSystemService(db, cfg, log)
@@ -307,3 +317,129 @@ func TestAgentRejectsAnUnknownToken(t *testing.T) {
 		t.Fatal("the server answered a request on a connection it should have closed")
 	}
 }
+
+// agentDial is the raw dial the flood and capacity checks need: it returns the
+// response of a refused handshake instead of failing the test, because the status
+// code IS what those tests assert.
+func (h *scratchHarness) agentDial(t *testing.T, token, version string) (*websocket.Conn, *http.Response, error) {
+	t.Helper()
+	header := http.Header{}
+	header.Set("X-Token", token)
+	header.Set("X-Beszel", version)
+	url := "ws" + strings.TrimPrefix(h.server.URL, "http") + "/api/beszel/agent-connect"
+	return websocket.DefaultDialer.Dial(url, header)
+}
+
+// failingAttemptsBeforeCooldown mirrors services.agentFailureThreshold: the number
+// of failures inside a minute that close a key. It is a literal on purpose - the
+// test fails loudly if the contract ever changes - and the sleep between attempts
+// is not needed because they all land inside one window.
+const failingAttemptsBeforeCooldown = 5
+
+// TestAgentFloodIsClosed pins the cooldown: a token that keeps failing is refused
+// with 429 and a Retry-After before any socket is spent, instead of being retried
+// for free.
+//
+// The failure used here is an unsupported agent version, which is refused in
+// milliseconds after a real authentication: it exercises the accounting of the
+// guard without waiting for five handshake timeouts.
+func TestAgentFloodIsClosed(t *testing.T) {
+	harness := newScratchHarness(t)
+	view := harness.createSystem(t, "flood-"+time.Now().UTC().Format("150405.000000"))
+
+	for attempt := 1; attempt <= failingAttemptsBeforeCooldown; attempt++ {
+		ws, _, err := harness.agentDial(t, view.Token, "0.0.1")
+		if err == nil {
+			// The server upgrades, then closes with the reason: read it out so the
+			// failed attempt is accounted before the next one starts.
+			_ = ws.SetReadDeadline(time.Now().Add(5 * time.Second))
+			for {
+				if _, _, err := ws.ReadMessage(); err != nil {
+					break
+				}
+			}
+			ws.Close()
+		}
+		if err != nil {
+			t.Fatalf("attempt %d: %v", attempt, err)
+		}
+	}
+
+	ws, response, err := harness.agentDial(t, view.Token, "0.0.1")
+	if err == nil {
+		ws.Close()
+		t.Fatalf("attempt %d was admitted, want 429", failingAttemptsBeforeCooldown+1)
+	}
+	if response == nil {
+		t.Fatalf("no response after the flood: %v", err)
+	}
+	if response.StatusCode != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429", response.StatusCode)
+	}
+	if response.Header.Get("Retry-After") == "" {
+		t.Error("a 429 without Retry-After tells the agent to retry immediately")
+	}
+}
+
+// TestAgentHandshakeDeadline pins the bound on the parked connection: a peer that
+// never answers the challenge is closed in seconds, not in half a minute, because
+// that is the socket the flood was holding.
+func TestAgentHandshakeDeadline(t *testing.T) {
+	harness := newScratchHarness(t)
+	view := harness.createSystem(t, "quiet-"+time.Now().UTC().Format("150405.000000"))
+
+	ws, _, err := harness.agentDial(t, view.Token, "0.21.1")
+	if err != nil {
+		t.Fatalf("dialing: %v", err)
+	}
+	defer ws.Close()
+
+	started := time.Now()
+	_ = ws.SetReadDeadline(time.Now().Add(15 * time.Second))
+	for {
+		// Answering nothing at all leaves the hub waiting for the fingerprint.
+		if _, _, err := ws.ReadMessage(); err != nil {
+			break
+		}
+	}
+	if elapsed := time.Since(started); elapsed > 5*time.Second {
+		t.Fatalf("the hub kept the silence for %s, want under 5s", elapsed)
+	}
+}
+
+// TestAgentCapacityAnswers503 pins the ceiling: with one slot taken by a live
+// agent, a second machine gets 503 and a Retry-After instead of a socket.
+func TestAgentCapacityAnswers503(t *testing.T) {
+	harness := newScratchHarnessWith(t, func(cfg *config.Config) {
+		cfg.SecurityAgentMaxSessions = 1
+	})
+	first := harness.createSystem(t, "capacity-a-"+time.Now().UTC().Format("150405.000000"))
+	second := harness.createSystem(t, "capacity-b-"+time.Now().UTC().Format("150405.000000"))
+
+	// The first agent completes the handshake and holds the only slot.
+	sampled := harness.dialAgent(t, first.Token, &beszel.CombinedData{
+		Stats: beszel.Stats{CPU: 1, MemPct: 5, DiskTotal: 10, DiskUsed: 1},
+		Info:  beszel.Info{AgentVersion: "0.21.1"},
+	}, "fp-capacity")
+	select {
+	case <-sampled:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the first agent never reached a sample")
+	}
+
+	ws, response, err := harness.agentDial(t, second.Token, "0.21.1")
+	if err == nil {
+		ws.Close()
+		t.Fatal("a second agent was admitted over the ceiling")
+	}
+	if response == nil {
+		t.Fatalf("no response at the ceiling: %v", err)
+	}
+	if response.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, want 503", response.StatusCode)
+	}
+	if response.Header.Get("Retry-After") == "" {
+		t.Error("a 503 without Retry-After leaves the agent to guess")
+	}
+}
+

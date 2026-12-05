@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -11,6 +12,7 @@ import (
 	"github.com/ivancarlosti/up/internal/api"
 	"github.com/ivancarlosti/up/internal/beszel"
 	"github.com/ivancarlosti/up/internal/i18n"
+	"github.com/ivancarlosti/up/internal/services"
 )
 
 // agentHandshakeTimeout bounds the phase between the upgrade and the session
@@ -34,10 +36,14 @@ const agentHandshakeTimeout = 3 * time.Second
 // rest of the API, so it has its own handler, its own (absent) IP filter and its
 // own upgrade.
 //
-// The upgrade happens BEFORE the credential is checked: an agent that answers a
+// The upgrade happens BEFORE the token is authenticated: an agent that answers a
 // plain 401 shows the operator "unexpected status" and nothing else, while a
 // WebSocket close with a reason ends up verbatim in its log ("invalid token"),
 // which is what someone debugging a new machine actually needs.
+//
+// What runs before the upgrade is only what is free: the cooldown and the
+// session ceiling of the guard. They refuse an attempt that has already failed
+// too often, so a broken agent or a flood stops costing a socket at all.
 func (h *Container) agentConnect(c *gin.Context) {
 	if h.Systems == nil {
 		c.String(http.StatusServiceUnavailable, "hardware monitoring is not enabled")
@@ -45,6 +51,32 @@ func (h *Container) agentConnect(c *gin.Context) {
 	}
 	token := c.GetHeader("X-Token")
 	agentVersion := c.GetHeader("X-Beszel")
+	clientIP := c.ClientIP()
+
+	// The guard runs before the upgrade, so a key that keeps failing is refused
+	// without spending a socket: the cooldown is what turns "retry forever" into
+	// "retry in a minute", and the ceiling is what keeps a crowd of keys from
+	// exhausting the file descriptors of the process
+	// (services/system_guard.go, plans/2026-12-05-agent-connect-hardening.md).
+	key := h.Systems.AgentKey(h.Systems.AgentPrefix(token), clientIP)
+	switch verdict := h.Systems.AdmitAgent(key); verdict.Kind {
+	case services.AgentCoolingDown:
+		retryAfter := secondsAtLeastOne(verdict.RetryAfter)
+		h.Log.Debug("agent refused: cooling down after repeated failures",
+			"remote", clientIP, "retry_after", retryAfter)
+		c.Header("Retry-After", strconv.Itoa(retryAfter))
+		api.WriteError(c, http.StatusTooManyRequests, i18n.CodeRateLimited,
+			"too many failed agent handshakes from this address, retry later")
+		return
+	case services.AgentAtCapacity:
+		h.Log.Warn("agent refused: the hub holds the maximum number of sessions",
+			"remote", clientIP, "max_sessions", h.Cfg.SecurityAgentMaxSessions)
+		c.Header("Retry-After", "10")
+		api.WriteError(c, http.StatusServiceUnavailable, i18n.CodeSystemAgentBusy,
+			"the hub holds the maximum number of agent connections")
+		return
+	}
+	defer h.Systems.ReleaseAgent()
 
 	upgrader := websocket.Upgrader{
 		ReadBufferSize:  4096,
@@ -68,11 +100,13 @@ func (h *Container) agentConnect(c *gin.Context) {
 
 	system, err := h.Systems.Authenticate(connCtx, token)
 	if err != nil {
-		h.Log.Warn("agent refused", "remote", c.ClientIP(), "reason", err)
+		h.Systems.AgentFailed(key)
+		h.Log.Warn("agent refused", "remote", clientIP, "reason", err)
 		conn.Close("invalid token")
 		return
 	}
 	if _, err := beszel.Supported(agentVersion); err != nil {
+		h.Systems.AgentFailed(key)
 		h.Log.Warn("agent refused: unsupported version",
 			"system", system.Name, "agent_version", agentVersion, "minimum", beszel.MinimumAgentVersion)
 		conn.Close("agent " + agentVersion + " is older than " + beszel.MinimumAgentVersion)
@@ -87,11 +121,13 @@ func (h *Container) agentConnect(c *gin.Context) {
 	}
 	message, err := conn.Fingerprint(connCtx, token, signer)
 	if err != nil {
+		h.Systems.AgentFailed(key)
 		h.Log.Warn("agent handshake failed", "system", system.Name, "error", err)
 		conn.Close("handshake failed: " + err.Error())
 		return
 	}
 	if err := h.Systems.BindFingerprint(connCtx, system, message.Fingerprint, message.Hostname, agentVersion); err != nil {
+		h.Systems.AgentFailed(key)
 		h.Log.Warn("agent fingerprint refused", "system", system.Name, "error", err)
 		conn.Close("fingerprint refused")
 		return
@@ -103,12 +139,26 @@ func (h *Container) agentConnect(c *gin.Context) {
 		conn.Close("the system disappeared")
 		return
 	}
+	h.Systems.AgentSucceeded(key)
 	h.Systems.Attach(connCtx, &bound.System, conn)
 	// Attach took ownership of the connection: this handler must not close it, so
 	// the deferred Close is replaced by waiting for the session to end (which is
 	// what keeps the request alive without pinning a goroutine per agent).
 	<-conn.Done()
 	api.NoContent(c)
+}
+
+// secondsAtLeastOne renders a wait for a Retry-After header: a header of 0 would
+// tell the agent to retry immediately, which is the opposite of the intent.
+func secondsAtLeastOne(wait time.Duration) int {
+	seconds := int(wait / time.Second)
+	if wait%time.Second != 0 {
+		seconds++
+	}
+	if seconds < 1 {
+		return 1
+	}
+	return seconds
 }
 
 // systemHostKey returns the KEY value an operator pastes into the agent.

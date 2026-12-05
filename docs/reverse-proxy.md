@@ -131,6 +131,44 @@ With `APP_TRUST_PROXY=true`, Up reads `X-Forwarded-For` (first entry) and
 `X-Forwarded-Proto`. Prefer `APP_TRUST_PROXY=127.0.0.1` when Nginx runs on the
 same host.
 
+### 4.1 Bounding the agent endpoint
+
+`/api/beszel/agent-connect` is the only path a machine reaches without a browser,
+and it is also the only one a stranger can make the process hold a socket on. The
+application bounds it on its own (`docs/security.md` §3.1); the edge is where the
+flood is stopped before it costs a connection at all:
+
+```nginx
+# Outside the server block. 10 connections per address is generous for a fleet
+# (one agent per machine, all behind the same NAT share one address).
+limit_req_zone  $binary_remote_addr zone=agent_handshake:10m rate=2r/s;
+limit_conn_zone $binary_remote_addr zone=agent_conn:10m;
+
+location = /api/beszel/agent-connect {
+  limit_req  zone=agent_handshake burst=10 nodelay;
+  limit_conn agent_conn 10;
+
+  proxy_pass http://127.0.0.1:3000;
+  proxy_http_version 1.1;
+  proxy_set_header Upgrade    $http_upgrade;
+  proxy_set_header Connection $connection_upgrade;
+  # An agent holds the socket for its whole life: the poll is once a minute.
+  proxy_read_timeout 3600s;
+  proxy_send_timeout 3600s;
+  proxy_buffering off;
+
+  proxy_set_header Host              $host;
+  proxy_set_header X-Real-IP         $remote_addr;
+  proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+  proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+`limit_conn` is what makes the destination port survive: without it a flood of
+upgrades is bounded only by the file descriptors of the machine. Keep
+`X-Forwarded-For` set (and `APP_TRUST_PROXY` correct) or the cooldown inside the
+application sees one address for the whole fleet.
+
 ## 5. Caddy
 
 ```caddyfile

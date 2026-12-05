@@ -261,6 +261,9 @@ func (c *Config) validate() []string {
 	if c.SecurityPublicRateLimit < 1 {
 		c.SecurityPublicRateLimit = 240
 	}
+	if c.SecurityAgentMaxSessions < 1 {
+		c.SecurityAgentMaxSessions = 200
+	}
 
 	return problems
 }

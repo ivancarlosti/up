@@ -78,3 +78,28 @@ func TestRequestScheme(t *testing.T) {
 		t.Errorf("trusted proxy: got %s, want https", got)
 	}
 }
+
+// TestNetworkKeyAggregatesIPv6PerSubnet pins the key a per address budget counts
+// on: a single IPv4 address, but the /64 of an IPv6 one, because a subscriber owns
+// the whole block and rotates through it between connections.
+func TestNetworkKeyAggregatesIPv6PerSubnet(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"203.0.113.7", "203.0.113.7"},
+		{" 203.0.113.7 ", "203.0.113.7"},
+		{"::ffff:203.0.113.7", "203.0.113.7"},
+		{"2001:db8:1:2::1", "2001:db8:1:2::/64"},
+		{"2001:db8:1:2:ffff::9", "2001:db8:1:2::/64"},
+		{"2001:db8:1:3::1", "2001:db8:1:3::/64"},
+		{"behind-a-proxy", "behind-a-proxy"},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		if got := NetworkKey(tc.in); got != tc.want {
+			t.Errorf("NetworkKey(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+	if NetworkKey("2001:db8:1:2::1") == NetworkKey("2001:db8:1:3::1") {
+		t.Error("two different /64 must not share a key")
+	}
+}
+

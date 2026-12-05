@@ -83,6 +83,28 @@ func ClientIP(r *http.Request, trustedProxy bool) string {
 	return host
 }
 
+// NetworkKey normalises a client address into the key a per address budget uses:
+// one IPv4 address, or the /64 of an IPv6 one.
+//
+// An IPv6 subscriber is routinely handed a whole /64 and rotates through it
+// between connections, so a cooldown keyed on the full address would let it reset
+// its own counter on every attempt. /64 is the smallest block expected to be
+// routed to a single link, which makes it the closest IPv6 equivalent of "one
+// address". An unparsable value is returned trimmed: the caller gets a stable key
+// instead of an empty string shared by every failure.
+func NetworkKey(address string) string {
+	value := strings.TrimSpace(address)
+	ip := net.ParseIP(value)
+	if ip == nil {
+		return value
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	mask := net.CIDRMask(64, 128)
+	return (&net.IPNet{IP: ip.Mask(mask), Mask: mask}).String()
+}
+
 // RequestScheme returns the scheme the client used, honouring
 // X-Forwarded-Proto when the proxy is trusted.
 func RequestScheme(r *http.Request, trustedProxy bool) string {
