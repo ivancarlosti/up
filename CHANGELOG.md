@@ -1,3 +1,16 @@
+# [10.14.0](https://github.com/ivancarlosti/up/compare/v10.13.1...v10.14.0) (2026-12-05)
+
+
+### Features
+
+* **systems:** cap and cool down the agent endpoint ([77ae903](https://github.com/ivancarlosti/up/commit/77ae9030a1fa63f982bfdf3b71c182843d0d0cf8))
+* **systems:** refuse unknown agent tokens before the upgrade ([034b6e2](https://github.com/ivancarlosti/up/commit/034b6e275c24d178a751b37ff95b42e799aaa638))
+
+
+### Performance Improvements
+
+* **systems:** bound the agent handshake ([2f339e3](https://github.com/ivancarlosti/up/commit/2f339e35c84e90efb34cdc3713d6f11bcd4e080b))
+
 ## [10.13.1](https://github.com/ivancarlosti/up/compare/v10.13.0...v10.13.1) (2026-12-05)
 
 
