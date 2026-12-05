@@ -1,3 +1,10 @@
+## [10.13.1](https://github.com/ivancarlosti/up/compare/v10.13.0...v10.13.1) (2026-12-05)
+
+
+### Performance Improvements
+
+* **sync:** stop the federated vote loop from rewriting peer_votes every tick ([88ed996](https://github.com/ivancarlosti/up/commit/88ed9964d1c24386fa237ae12359c419e7321c5e))
+
 # [10.13.0](https://github.com/ivancarlosti/up/compare/v10.12.0...v10.13.0) (2026-12-04)
 
 
