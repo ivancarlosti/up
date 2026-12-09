@@ -55,7 +55,9 @@ current `main` the only change it still brings is a bump one patch below
 
 Move `vue-i18n` and the `@intlify/*` packages it pins to the **latest stable**
 release, not merely the first patched one, confirm `npm audit` is clean, and
-resolve PR #9 without importing the release/keepalive commits it carries.
+retire PR #9 - its remaining change was a strictly lower version of the same
+bump, and the release/keepalive commits it once carried had already landed on
+`main` from the pipeline.
 
 ### Why the latest patch and not the first patched version
 
@@ -87,7 +89,9 @@ script on the client even with `escapeParameter` on. `11.4.26` fixes it and
    `npm run build`, `npm run smoke`, and re-read the Dependabot alerts after
    the push.
 7. One `fix(deps):` commit for the whole batch (semantic-release only releases
-   on `feat`/`fix`/`perf`/`BREAKING`, and this is a security patch release).
+   on `feat`/`fix`/`perf`/`BREAKING`, and this is a security patch release),
+   plus one `chore(docs):` follow-up carrying the `GHSA-c5hr-7299-fgvf` note -
+   `chore` does not cut a second release.
 
 ## 4. Risks
 
@@ -108,6 +112,10 @@ script on the client even with `escapeParameter` on. `11.4.26` fixes it and
   strings containing `<token>` / `<id>`. These are message-compiler warnings,
   not errors, and they predate this change; the strings are rendered through
   `{{ }}` (text nodes), never as HTML.
+- **No Trivy re-scan in this round.** The image was rebuilt from the patched
+  lockfile by `build.yml` (successful), but no `trivy image` pass was run - the
+  last full scan was 2026-10-24 (0 HIGH/CRITICAL). The npm side is covered by
+  `npm audit`, which is the source of the advisories being closed here.
 - **v12 is alpha.** Moving to `12.0.0-alpha.18` would clear the alerts but ship
   an unstable major; the v11 line is the supported stable line and receives the
   same fixes.
@@ -123,4 +131,12 @@ script on the client even with `escapeParameter` on. `11.4.26` fixes it and
 | `npm run check:i18n` | `ok 8554 messages compiled`, 61 error codes and 1043 used keys checked in all 7 locales |
 | `npm run build` | `built in 2.35s`; `dist/index.html` regenerated (`i18n-CVbkQvAV.js`, `index-DpCiLCyv.js`) |
 | `npm run smoke` | `ok smoke test passed` - `#app` rendered (11 elements), 0 console errors |
+| `npm ci` (post-push, from the committed lockfile) | `found 0 vulnerabilities`; `vue-i18n@11.4.27`, `@intlify/shared@11.4.27` |
+| `npm run build` reproducibility | a second build left `git status` clean - identical asset hashes (`i18n-CVbkQvAV.js`, `index-DpCiLCyv.js`) |
+| GitHub Actions - 🚀 Semantic Release | success; tag `v10.14.2` cut from the `fix(deps)` commit; the `chore(docs)` follow-up produced no extra tag |
+| GitHub Actions - CodeQL (3 runs) | success |
+| GitHub Actions - 🐳 Build Artifacts | success - the ZIP and the multi-arch image for `v10.14.2` were built from the new lockfile (`npm ci` + `npm run build` inside the image) |
+| Dependabot alerts after the push | alerts 6-11 (`vue-i18n`, `@intlify/core-base`, `@intlify/shared`) **fixed**; **0 open** |
+| Code scanning alerts after the push | **0 open** (the 8 historical alerts stay `fixed`) |
+| Dependabot PRs open | **0** - PR #9 closed with a comment explaining the superseding bump |
 | `go build` / `go vet` / `go test` | not run in this round: no Go file or Go module was touched, and the Go toolchain is not installed in the work environment |
