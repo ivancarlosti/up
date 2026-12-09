@@ -1,3 +1,10 @@
+## [10.14.2](https://github.com/ivancarlosti/up/compare/v10.14.1...v10.14.2) (2026-12-09)
+
+
+### Bug Fixes
+
+* **deps:** move vue-i18n to 11.4.27 for the sanitizer advisories ([f329a75](https://github.com/ivancarlosti/up/commit/f329a75bb4279e3553b9bad422c5aed7b28c1c83)), closes [#9](https://github.com/ivancarlosti/up/issues/9)
+
 ## [10.14.1](https://github.com/ivancarlosti/up/compare/v10.14.0...v10.14.1) (2026-12-05)
 
 
