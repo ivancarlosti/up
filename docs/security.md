@@ -275,6 +275,12 @@ Patch round applied on 2026-12-09:
 Both new advisories live in the same function the 2026-10-29 round touched
 (`sanitizeTranslatedHtml()` / `escapeParams()`), and the shape of the fix is the
 same: the sanitizer now tokenises tags and attributes the way a browser does.
+Stopping at the first patched version would have been a regression:
+`GHSA-c5hr-7299-fgvf` (HIGH 7.2, no CVE, a repository advisory that is not in the
+reviewed database and therefore produced no Dependabot alert here) affects
+`>=11.4.22, <11.4.26` because it lives in the code the `GHSA-786j` fix added - an
+SVG/MathML `<style/>` kept its end tag, so a translation could run script on the
+client with `escapeParameter` on. 11.4.26 fixes it, and 11.4.27 contains 11.4.26.
 The bump from 11.4.16 to 11.4.27 also superseded Dependabot PR #9, which
 proposed 11.4.26 for the same alerts. The PR was closed rather than merged: it
 stopped one patch below `latest`, and once the release pipeline had pushed

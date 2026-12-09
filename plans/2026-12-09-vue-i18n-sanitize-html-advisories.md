@@ -57,6 +57,17 @@ Move `vue-i18n` and the `@intlify/*` packages it pins to the **latest stable**
 release, not merely the first patched one, confirm `npm audit` is clean, and
 resolve PR #9 without importing the release/keepalive commits it carries.
 
+### Why the latest patch and not the first patched version
+
+`11.4.22` is the highest "first patched version" among the open alerts, and it
+would have been the wrong target: `GHSA-c5hr-7299-fgvf` (HIGH 7.2, no CVE, a
+repository advisory that is not in the reviewed database, so it produced no
+Dependabot alert) affects `>=11.4.22, <11.4.26`. It is a defect introduced by the
+`GHSA-786j` fix itself - `sanitizeTranslatedHtml()` dropped the end tag of a
+self-closing `<style/>` inside SVG/MathML content, so a translation could run
+script on the client even with `escapeParameter` on. `11.4.26` fixes it and
+`11.4.27` contains `11.4.26`, which is why the bump goes to `latest`.
+
 ## 3. Steps
 
 1. `web/package.json`: `vue-i18n` `^11.4.16` -> `^11.4.27`.
