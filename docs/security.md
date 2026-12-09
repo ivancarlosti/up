@@ -217,7 +217,7 @@ What an operator should know:
   carries the non-secret whitelist (app name, default locale, default theme);
   API tokens, IP rules and the per-node rate limits never synchronise.
 
-## 10. Dependency posture (full audit on 2026-09-22, patch rounds on 2026-10-24 and 2026-10-29)
+## 10. Dependency posture (full audit on 2026-09-22, patch rounds on 2026-10-24, 2026-10-29 and 2026-12-09)
 
 Vulnerability audit of the shipped artifact, performed with the official
 databases (OSV/Google, `govulncheck` and Trivy), separating what is compiled
@@ -226,12 +226,17 @@ into the binary from test-only dependencies. The 2026-10-24 patch round re-ran
 scan of a freshly built image. The 2026-10-29 round closed two `vue-i18n`
 advisories and one `go-jose` advisory, re-ran `govulncheck` and `npm audit`
 against the rebuilt `web/dist`, and repeated `check:i18n` and the smoke test.
+The 2026-12-09 round closed two newer `vue-i18n` sanitizer advisories (six
+Dependabot alerts: the same two advisories against `vue-i18n`,
+`@intlify/core-base` and `@intlify/shared`), re-ran `npm audit`, `check:i18n`,
+the build and the smoke test, and left the Go module set untouched (no Go
+advisory was open).
 
 | Check | Tool | Result |
 |---|---|---|
 | Go modules reachable from `cmd/server` | `govulncheck ./...` (go1.27.3) | **0 vulnerabilities** affecting the code; 0 in imported packages |
 | Go modules required but not called | `govulncheck` / OSV | 3 informational: `GO-2026-5932` (`golang.org/x/crypto/openpgp`, unmaintained **by design**, `Fixed version: N/A`, package not imported - confirmed with `go mod why`), `GO-2026-6866` (`CVE-2026-97045`) and `GO-2026-6860` (`CVE-2026-78661`), both in `golang.org/x/net/html`, which nothing imports (only `x/net/publicsuffix` is used) and both fixed in `x/net` v0.62.0 |
-| Frontend packages (`web/package-lock.json`, 106 packages) | OSV + `npm audit` (2026-10-29) | **0 advisories**; `vite` and `source-map-js` are dev-only and never embedded in the binary, while `vue-i18n` *is* shipped code and had to be patched (see below) |
+| Frontend packages (`web/package-lock.json`, 106 packages) | OSV + `npm audit` (2026-12-09) | **0 advisories**; `vite` and `source-map-js` are dev-only and never embedded in the binary, while `vue-i18n` (now 11.4.27) *is* shipped code and had to be patched twice (see below) |
 | Container image (`alpine` packages + Go binary) | `trivy image` (2026-10-24) | **0** HIGH/CRITICAL; 0 MEDIUM; 1 UNKNOWN (the same `openpgp` advisory above, no fix exists) |
 
 Remediations applied in the 2026-09-22 audit:
@@ -261,16 +266,35 @@ Patch round applied on 2026-10-29:
 | `vue-i18n` and its pinned `@intlify/{core-base,devtools-types,message-compiler,shared}` (shipped in the embedded SPA) | 11.4.12 | 11.4.16 | `GHSA-83rm-6c8r-g728` (`CVE-2026-118257`, HIGH 7.2): the `escapeParameter` sanitizer escapes `<`/`>` inside quoted attributes but does not handle `<iframe srcdoc>`, whose value the browser decodes and re-parses, undoing the escaping (bypass of `CVE-2025-53892`); `GHSA-8rc2-428q-7ww3` (`CVE-2026-118256`, LOW): named values are left unescaped when a call also passes a list. Both fixed in 11.4.14; 11.4.16 is the latest patch of the v11 line |
 | `github.com/go-jose/go-jose/v4` (indirect, through `coreos/go-oidc`) | v4.1.5 | v4.1.6 | `GHSA-mgcc-cww5-fp2q` (`CVE-2026-116587`, HIGH): parsing a JWK that carries a crafted RSA key is cubic in the key size, and Up parses the issuer JWKS whenever the OIDC verifier checks an ID token (`internal/handlers/oidc.go`, `oidc_callback.go`). 4.1.6 also refuses RSA moduli above 4096 bits |
 
-Neither `vue-i18n` advisory is exploitable in Up as configured, and they were
-patched anyway because the library is compiled into `web/dist` and therefore into
-the binary that scanners inspect. `createI18n()` in `web/src/i18n.ts` leaves
-`escapeParameter` off, no component renders a translation as HTML (`v-html`,
-`innerHTML` and `<i18n-t>` do not appear in `web/src`), and the locale bundles are
-static files imported at build time, so a translated string can only ever be a
-text node. Do not turn `escapeParameter` on, nor start rendering HTML from a
-locale file, without sanitizing at that boundary first. The `go-jose` JWKS comes
-from the issuer an administrator configured, so that advisory needed a malicious
-or compromised IdP (or a TLS-stripped MITM) to be reachable at all.
+Patch round applied on 2026-12-09:
+
+| Item | From | To | Reason |
+|---|---|---|---|
+| `vue-i18n` and its pinned `@intlify/{core-base,devtools-types,message-compiler,shared}` (shipped in the embedded SPA) | 11.4.16 | 11.4.27 | `GHSA-9qc3-h48f-7h96` (`CVE-2026-144408`, HIGH 7.2): `sanitizeTranslatedHtml()` rewrites `javascript:` URLs to `about:blank` only for attributes it recognises, and both recognition passes need a well-formed attribute - a message that opens a quoted or unquoted value and never closes it keeps the URL verbatim, and on SSR the unterminated value runs into the rest of the page. Hardened in 11.4.19. `GHSA-786j-gfwp-vhm5` (`CVE-2026-144406`, MODERATE 5.4): the same sanitizer reads tags like the HTML tokenizer but does not follow how elements open and close, so a translation that leaves an element open (`<template>`, `<select>`, `<form>`, `<object><svg>`, …) or closes one it did not open changes how the rest of an SSR page is parsed. Fixed in 11.4.22. `11.4.27` is the latest stable patch of the v11 line and also carries the fixes for `GHSA-4fx6-3h3f-fh66` (11.4.21) and `GHSA-7356-3q55-jvxm`, two related advisories GitHub raised no alert for here |
+
+Both new advisories live in the same function the 2026-10-29 round touched
+(`sanitizeTranslatedHtml()` / `escapeParams()`), and the shape of the fix is the
+same: the sanitizer now tokenises tags and attributes the way a browser does.
+The bump from 11.4.16 to 11.4.27 also superseded Dependabot PR #9, which
+proposed 11.4.26 for the same alerts. The PR was closed rather than merged: it
+stopped one patch below `latest`, and once the release pipeline had pushed
+`chore(release): bump version to 10.14.1` and the keepalive commit to `main`, the
+only change left in its branch was a strictly lower version of the same
+dependency files this commit updates.
+
+None of the four `vue-i18n` advisories are exploitable in Up as configured, and
+they were patched anyway because the library is compiled into `web/dist` and
+therefore into the binary that scanners inspect. `createI18n()` in
+`web/src/i18n.ts` leaves `escapeParameter` off, no component renders a
+translation as HTML (`v-html`, `innerHTML` and `<i18n-t>` do not appear in
+`web/src`), and the locale bundles are static files imported at build time, so a
+translated string can only ever be a text node - including the help strings that
+contain a literal `<token>` placeholder, which `check:i18n` reports as "Detected
+HTML in message" but Vue renders escaped. Do not turn `escapeParameter` on, nor
+start rendering HTML from a locale file, without sanitizing at that boundary
+first. The `go-jose` JWKS comes from the issuer an administrator configured, so
+that advisory needed a malicious or compromised IdP (or a TLS-stripped MITM) to
+be reachable at all.
 
 `govulncheck` on 2026-10-29 also lists two `x/net` advisories that are not
 reachable and are left for a later round, because clearing them means moving
