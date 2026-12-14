@@ -1,3 +1,10 @@
+# [10.15.0](https://github.com/ivancarlosti/up/compare/v10.14.2...v10.15.0) (2026-12-14)
+
+
+### Features
+
+* **docker:** enable IPv6 on default Compose networks ([3a05a73](https://github.com/ivancarlosti/up/commit/3a05a734dda3164f4b9a69880f20abe18f97b639))
+
 ## [10.14.2](https://github.com/ivancarlosti/up/compare/v10.14.1...v10.14.2) (2026-12-09)
 
 
