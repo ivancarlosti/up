@@ -61,23 +61,22 @@ services:
     # On a Compose version that does not support nested defaults, replace the
     # line below with: "${APP_PORT:-3000}:${APP_PORT:-3000}"
     #
-    # Both services share the implicit `default` network (IPv4-only, like every
-    # Docker network unless the engine is configured for IPv6), so a target that
-    # only answers over IPv6 is unreachable from inside the container and no
-    # setting of the app can fix that (an address family cannot create a route).
-    # When the host that runs Docker has IPv6, use docker-compose-host-bundle.yml
-    # instead: this same bundle with the application on the host network and the
-    # database published on 127.0.0.1 (DB_HOST=127.0.0.1), which is the supported
-    # way to hand the container the host's IPv6 path (Linux engines only).
+    # Both services share the `up` network declared below, with IPv6 enabled so
+    # a monitor or registry lookup can reach IPv6-only targets whenever the
+    # Docker host has IPv6 connectivity (the implicit Docker bridge is
+    # IPv4-only). DB_HOST stays `mariadb`: the database is reached by its
+    # compose service name. docker-compose-host-bundle.yml remains an
+    # alternative on Linux engines when the container should use the host's
+    # network stack directly.
     ports:
       - "${HOST_PORT:-${APP_PORT:-3000}}:${APP_PORT:-3000}"
     # Keeps host.docker.internal resolvable, so this same bundle can also run
     # against a database on the Docker host (DB_HOST=host.docker.internal).
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # Same network as the database (the implicit `default` one), so DB_HOST in
-    # docker/.env stays `mariadb`. See the note above about IPv6-only targets
-    # and the host-network variant.
+    # Same network as the database, so DB_HOST in docker/.env stays `mariadb`.
+    networks:
+      - up
     # Wait for a database that already accepted connections. Up also retries the
     # connection for up to 90 s on its own, so a slow first boot is harmless.
     depends_on:
@@ -123,10 +122,25 @@ services:
       timeout: 5s
       retries: 20
       start_period: 20s
-    # Same network as Up (the implicit `default` one), so the application still
-    # reaches the database by the `mariadb` service name.
+    # Same network as Up, so the application still reaches the database by the
+    # `mariadb` service name.
+    networks:
+      - up
     restart: unless-stopped
 
 volumes:
   # Database files of the bundled MariaDB (removed by `down -v`).
   mariadb_data:
+
+networks:
+  up:
+    # Gives the containers an IPv6 address and outbound IPv6 route when the
+    # Docker host has IPv6 connectivity. Docker also enables IPv6 forwarding and
+    # masquerades this ULA range to the host's IPv6; IPv6 forwarding/ip6tables
+    # must be available on the host (the default on current Linux engines). The
+    # IPv4 subnet is still allocated automatically, so IPv4 keeps working too.
+    # Keep the ULA disjoint from a daemon-level fixed-cidr-v6 (fd00::/80).
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd00:7570::/64

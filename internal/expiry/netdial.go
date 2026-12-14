@@ -46,8 +46,9 @@ func familyNetwork(ip net.IP) string {
 // sharing the one deadline. There is no per-lookup way to choose a family on
 // purpose: a registry that only answers on IPv6 (whois.nic.io on port 43) is
 // unreachable from a container whose network has no IPv6 route, and the fix is to
-// give the container such a route (network_mode: host), not to pin a family that
-// is known to be dead.
+// give the container such a route (the shipped compose files enable IPv6 on
+// their network; network_mode: host remains an alternative), not to pin a family
+// that is known to be dead.
 //
 // The reason a failing dial is so hard to read is exactly that happy eyeballs
 // reports ONLY the error of the family it tried first, so a blackholed IPv4 path
@@ -143,7 +144,7 @@ func describeDialAttempts(host string, attempts []dialAttempt) string {
 		return message + " - " + reached + " answered on a retry: the first attempt was probably rate limited, try again"
 	}
 	if ipv6Attempts > 0 && ipv6Unreachable == ipv6Attempts {
-		return message + " - this host has no IPv6 route (Docker networks are IPv4-only by default), while the registry answers on IPv6 only: run the container on the host network (network_mode: host, see docker-compose-host.yml), as described in the Network egress section of the README"
+		return message + " - this host has no IPv6 route (Docker networks are IPv4-only unless created with IPv6 enabled), while the registry answers on IPv6 only: check that the host has IPv6 connectivity and that the container uses an IPv6-enabled network (the shipped compose files enable IPv6; docker-compose-host.yml is the host-network alternative), as described in the Network egress section of the README"
 	}
 	return message
 }

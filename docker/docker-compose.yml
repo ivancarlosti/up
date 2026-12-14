@@ -51,15 +51,25 @@ services:
     # host.docker.internal. This is what the default DB_HOST points to.
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    # The implicit `default` network is IPv4-only, like every Docker network
-    # unless the engine is configured for IPv6, so a target that only answers
-    # over IPv6 is unreachable from inside the container and no setting of the
-    # app can fix that (an address family cannot create a route). When the host
-    # that runs Docker has IPv6, use docker-compose-host.yml instead: the same
-    # service on the host network, which is the supported way to hand the
-    # container the host's IPv6 path (Linux engines only). The daemon-wide
-    # alternative gives the default bridge - and every other container - an IPv6
-    # route too, at the cost of touching the whole host (/etc/docker/daemon.json,
-    # then restart Docker):
-    #   { "ipv6": true, "fixed-cidr-v6": "fd00::/80", "ip6tables": true }
+    # The service joins the IPv6-enabled `up` network declared below, so a
+    # monitor or registry lookup can reach IPv6-only targets whenever the Docker
+    # host has IPv6 connectivity. The implicit Docker bridge is IPv4-only, which
+    # would leave such a target unreachable from inside the container.
+    # docker-compose-host.yml remains an alternative on Linux engines when the
+    # container should use the host's network stack directly.
+    networks:
+      - up
     restart: unless-stopped
+
+networks:
+  up:
+    # Gives the container an IPv6 address and outbound IPv6 route when the
+    # Docker host has IPv6 connectivity. Docker also enables IPv6 forwarding and
+    # masquerades this ULA range to the host's IPv6; IPv6 forwarding/ip6tables
+    # must be available on the host (the default on current Linux engines). The
+    # IPv4 subnet is still allocated automatically, so IPv4 keeps working too.
+    # Keep the ULA disjoint from a daemon-level fixed-cidr-v6 (fd00::/80).
+    enable_ipv6: true
+    ipam:
+      config:
+        - subnet: fd00:7570::/64

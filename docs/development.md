@@ -445,7 +445,7 @@ Notes:
   and the example commands above only need the file name changed.
 - The host-network files have no `ports` block at all: the container binds
   `APP_PORT` on the host itself, so that value **is** the host port and
-  `HOST_PORT` is ignored (see *Host network* below).
+  `HOST_PORT` is ignored (see *IPv6 egress and host network* below).
 
 ### The bundle: Up plus its own MariaDB
 
@@ -479,16 +479,23 @@ docker compose -f docker/docker-compose-bundle.yml down -v
   the optional `DB_HOST_PORT`) only when a client on the host has to connect.
 - Data lives in the `mariadb_data` volume; `down` keeps it, `down -v` erases it.
 
-### Host network: reaching targets only visible over IPv6
+### IPv6 egress and host network
 
-A Docker network is IPv4-only unless the engine itself is configured for IPv6, so
-a container has no IPv6 route even when the machine running Docker has one: a
-target that only answers over IPv6 is unreachable and no application setting can
-change that (the failure mode and its diagnostics are in *Network egress* of the
-README). The two host-network files are the supported fix — the files above with
-`network_mode: host`, so the container uses the host's interfaces, routes and
-resolver, IPv6 included. They need IPv6 on the host itself and are for Linux
-engines (Docker Desktop's host networking does not carry the host's IPv6 route).
+Both default files above declare an IPv6-enabled compose network (`up` with
+`enable_ipv6: true` and the ULA subnet `fd00:7570::/64`), so monitors and registry
+lookups can reach targets that only answer over IPv6 whenever the Docker host has
+IPv6 connectivity. Docker gives the container an IPv6 address and default route
+and masquerades the ULA range to the host's IPv6; IPv6 forwarding/ip6tables must
+be available on the host (the default on current Linux engines). The IPv4 subnet
+is still allocated automatically, so a host without IPv6 loses nothing except the
+IPv6 route. The failure mode and its diagnostics are in *Network egress* of the
+README.
+
+The two host-network files remain an optional alternative — the files above with
+`network_mode: host`, so the container shares the host's interfaces, routes and
+resolver, IPv6 included, and binds `APP_PORT` directly. They need IPv6 on the
+host itself and are for Linux engines (Docker Desktop's host networking does not
+carry the host's IPv6 route).
 
 | File | Database | `DB_HOST` |
 |---|---|---|

@@ -68,13 +68,19 @@ container on 3000 but publish another host port, set the optional `HOST_PORT`
 (for example `HOST_PORT=80` -> `80:3000`). See
 [docs/development.md](docs/development.md#changing-the-published-port).
 
-Need the host's IPv6 route? A Docker network is IPv4-only by default, so a target
-that only answers over IPv6 is unreachable from inside the container.
-`docker/docker-compose-host.yml` is the same service on the **host network**
-(`network_mode: host`), which is how the container uses the host's routes - IPv6
-included - as long as the host itself has IPv6 (Linux engines). There `APP_PORT`
-is the host port, `HOST_PORT` no longer applies, and `DB_HOST` must be where the
-host sees the database (`127.0.0.1` when it runs on the same machine).
+The default compose network has IPv6 enabled (`enable_ipv6: true` with a ULA
+subnet), so a monitor or registry lookup that only answers over IPv6 is reachable
+from inside the container whenever the Docker host has IPv6 connectivity. Docker
+gives the container an IPv6 address and default route and masquerades the ULA
+range to the host's IPv6; the IPv4 subnet is still allocated automatically, so
+nothing changes on a host without IPv6.
+
+`docker/docker-compose-host.yml` is an optional alternative (Linux engines only)
+when the container should use the **host network** (`network_mode: host`)
+directly: the container then uses the host's interfaces, routes and resolver -
+IPv6 included - as long as the host itself has IPv6. There `APP_PORT` is the
+host port, `HOST_PORT` no longer applies, and `DB_HOST` must be where the host
+sees the database (`127.0.0.1` when it runs on the same machine).
 
 Database prerequisites:
 
@@ -106,9 +112,10 @@ The database files live in the `mariadb_data` volume, so they survive restarts;
 `docker compose -f docker/docker-compose-bundle.yml down -v` deletes them along
 with every monitor, heartbeat and setting. All four compose files are
 alternatives: they read the same `docker/.env` and use the same container name
-(`up`).
+(`up`). Like `docker-compose.yml`, the bundle network is IPv6-enabled, so
+IPv6-only targets work from the `up` container when the host has IPv6.
 
-For this bundle on the **host network** (IPv6 egress, host IPv6 required), use
+For this bundle on the **host network** instead (Linux engines only), use
 `docker/docker-compose-host-bundle.yml`: same volume, but the database is
 published on `127.0.0.1:${DB_HOST_PORT:-3306}` and `DB_HOST` must be `127.0.0.1`,
 because a host-network container does not resolve the `mariadb` service name.
@@ -194,21 +201,27 @@ The expiry job talks to the registries directly, so the container needs:
 
 Two things are worth knowing when a look-up fails:
 
-* **A Docker network is IPv4-only by default**, so the container has **no IPv6
-  route at all** even when the machine running Docker has one: every registry —
-  or CDN or firewall — that answers only over IPv6 becomes unreachable, and the
-  symptom is the IPv4 dial of the other family timing out after the whole
-  `timeout_seconds` (`dial tcp 52.37.99.5:43: i/o timeout`). The app cannot work
-  around that and does not pretend to: it dials both families on its own (Go's
-  happy eyeballs) and, when the dial fails, the error lists every resolved
-  address with its own error — an address family cannot create a route.
+* **The compose network has IPv6 enabled, but the container can only use it when
+  the Docker host has IPv6 connectivity.** Both `docker-compose.yml` and
+  `docker-compose-bundle.yml` declare an IPv6-enabled network (`enable_ipv6:
+  true`, ULA subnet `fd00:7570::/64`), so Docker gives the container an IPv6
+  address and default route and masquerades it to the host's IPv6 (IPv6
+  forwarding and `ip6tables` must be available on the host; the default on
+  current Linux engines). If the host itself has no IPv6, or the container is
+  attached to an IPv4-only network, every registry — or CDN or firewall — that
+  answers only over IPv6 becomes unreachable: the symptom is the IPv4 dial of
+  the other family timing out after the whole `timeout_seconds` (`dial tcp
+  52.37.99.5:43: i/o timeout`). The app cannot work around that and does not
+  pretend to: it dials both families on its own (Go's happy eyeballs) and, when
+  the dial fails, the error lists every resolved address with its own error — an
+  address family cannot create a route.
 * An egress firewall that only allows 80/443 breaks WHOIS (port 43) while RDAP
   keeps working, which looks like "the rule for this TLD is wrong".
 
-The supported fix for a target that only answers over IPv6 — a registry is one
-case — is to run the container on the **host network**, so it uses the host's
-IPv6 route. That needs the host itself to have IPv6, and works on Linux engines
-only:
+When the host has IPv6 but the container should use the host's network stack
+directly — or the engine/bridge cannot carry IPv6 — run one of the
+**host-network** variants (Linux engines only). They use the host's interfaces
+and IPv6 route:
 
 | File | Database |
 |---|---|
@@ -236,8 +249,8 @@ that works).
 
 A failed look-up is self-describing: the error lists every resolved address with
 its own error and, when the unreachable addresses are the IPv6 ones, it names the
-fix above. `docker/.env.example` carries the same note with the recipes used to
-confirm the route from inside the container.
+route to check. `docker/.env.example` carries the same note with the recipes
+used to confirm the route from inside the container.
 
 ## Public API and status pages
 

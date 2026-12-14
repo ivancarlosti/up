@@ -79,7 +79,7 @@ func TestLiveWhoisDefaults(t *testing.T) {
 // fails: every resolved address must be reported, not only the family Go dialed
 // first. On a network that reaches the registry the test skips (there is no
 // failure to describe), and on a network that cannot reach it at all the message
-// is the recipe for the supported fix.
+// is the recipe for checking the container's IPv6 route.
 func TestLiveWhoisAutoDiagnostics(t *testing.T) {
 	if os.Getenv("UP_LIVE_WHOIS") != "1" {
 		t.Skip("set UP_LIVE_WHOIS=1 to query the real registry")

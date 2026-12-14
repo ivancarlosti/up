@@ -10,10 +10,11 @@
 > `DB_HOST=mariadb`. Everything below applies to both.
 >
 > The host-network variants (`docker-compose-host.yml`,
-> `docker-compose-host-bundle.yml`) run the application with `network_mode: host`
-> (to use the host's IPv6 route), so neither `host.docker.internal` nor a service
-> name resolves: `DB_HOST` is where the **host** sees the database - `127.0.0.1`
-> and the port the host bundle publishes the bundled MariaDB on.
+> `docker-compose-host-bundle.yml`) are optional alternatives that run the
+> application with `network_mode: host`, so neither `host.docker.internal` nor a
+> service name resolves: `DB_HOST` is where the **host** sees the database -
+> `127.0.0.1` and the port the host bundle publishes the bundled MariaDB on. The
+> default compose files already enable IPv6 on their compose network.
 
 ## 1. Connection
 

@@ -404,8 +404,9 @@ const DefaultExpiryTimeoutSeconds = 10
 // container: the registry host is usually dual stack and the two paths are not
 // equivalent, so a registry that answers on IPv6 only is unreachable while the
 // container has no IPv6 route. That is a property of the *network*, not of the
-// lookup, and it is solved where the container runs: the host-network compose
-// files (network_mode: host); see the Network egress section of the README.
+// lookup, and it is solved where the container runs: both shipped compose files
+// enable IPv6 on their compose network, and the host-network compose files remain
+// an alternative; see the Network egress section of the README.
 type ExpirySettings struct {
 	// CheckTime is "HH:MM" (24h) in CheckTimezone.
 	CheckTime string `json:"check_time"`

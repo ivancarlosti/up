@@ -4,14 +4,14 @@
 # The same application as docker-compose.yml, with ONE difference: the service
 # runs on the HOST network instead of a Docker network.
 #
-# Why this file exists: a Docker network is IPv4-only unless the engine is
-# configured for IPv6, so a container inside one has no IPv6 route at all - even
-# when the machine that runs Docker has one. A monitor or a registry look-up
-# whose target only answers over IPv6 is then unreachable, and no application
-# setting can fix that: an address family cannot create a route. On the host
-# network the container uses the host's own interfaces, routes, resolver and
-# IPv6 path, so this is the file to use when a target needs IPv6 - provided the
-# HOST itself has IPv6 connectivity.
+# Why this file exists: the default docker-compose.yml already enables IPv6 on
+# its compose network, so a container there reaches IPv6-only monitors and
+# registries whenever the host has IPv6 connectivity and Docker's IPv6
+# forwarding/ip6tables are available. This host-network variant is the
+# alternative for when the container should use the host's own interfaces,
+# routes, resolver and IPv6 path directly (Linux engines only), for example to
+# avoid port mapping or a bridge on a host with IPv6. It requires IPv6 on the
+# HOST itself.
 #
 # Trade-offs, compared to docker-compose.yml:
 #   * no `ports`: the server listens on the host's APP_PORT directly, so
@@ -24,7 +24,8 @@
 #
 # Linux engines only: Docker Desktop's host networking does not carry the host's
 # IPv6 route. On a host without IPv6 there is nothing to gain - keep the default
-# docker-compose.yml, where the container stays isolated on its own network.
+# docker-compose.yml, where the container stays isolated on its own network
+# (which is also IPv6-enabled for hosts that do have IPv6).
 #
 # Quick start (database on the Docker host):
 #   cp docker/.env.example docker/.env

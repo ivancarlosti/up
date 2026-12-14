@@ -2,8 +2,9 @@
 # Up - Docker Compose (host network, MariaDB included)
 #
 # The host-network variant of docker-compose-bundle.yml: the application runs on
-# the HOST network (IPv6 included, see docker-compose-host.yml for the why) and
-# a MariaDB container is declared HERE, for a machine that has no database
+# the HOST network (IPv6 included, see docker-compose-host.yml for why this
+# remains an optional alternative to the default IPv6-enabled compose network)
+# and a MariaDB container is declared HERE, for a machine that has no database
 # server yet. It is an alternative to the other three files, not a replacement:
 # they all read the same docker/.env and use the same container name (`up`) and
 # the same mariadb_data volume, so the data survives a switch between them.

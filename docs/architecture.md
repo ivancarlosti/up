@@ -13,11 +13,12 @@ Up is a minimalist, cluster-ready uptime monitor:
 - **External database only**: MariaDB/MySQL lives outside the container
   (`DB_HOST`, default `host.docker.internal`). The compose file never declares a
   database service.
-- **IPv6 targets need the host network**: a Docker network is IPv4-only by
-  default, so a target that only answers over IPv6 is unreachable from inside the
-  container. The `docker-compose-host*.yml` variants run it with
-  `network_mode: host` for hosts that have IPv6 (Linux engines), and the database
-  is then reached at `127.0.0.1` instead of by compose service name
+- **IPv6 targets use an IPv6-enabled compose network**: the default compose
+  files declare `enable_ipv6: true` with a ULA subnet, so a container can reach a
+  target that only answers over IPv6 when the Docker host has IPv6 connectivity.
+  The `docker-compose-host*.yml` variants remain optional alternatives that run
+  the container with `network_mode: host` on Linux engines, where the database is
+  reached at `127.0.0.1` instead of by compose service name
   ([development.md](development.md)).
 - **Cluster ready**: two modes chosen with `CLUSTER_MODE`. `shared` (default)
   makes several Up instances share the same database, each running its own

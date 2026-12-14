@@ -599,16 +599,17 @@ A registry lookup always dials both families (Go's happy eyeballs: the family of
 the first resolved address is tried at once and the other one follows 300 ms
 later, sharing the one deadline). There is no address family setting on purpose:
 the two paths of a registry host are not equivalent — a Docker network is
-IPv4-only by default, so a container has no IPv6 route even when the machine that
-runs it does, and a registry that only answers over IPv6 is then unreachable.
-Pinning the family only replaced a timeout with an immediate `connect: network is
-unreachable`; the fix is to give the container an IPv6 route, which is what the
-host-network compose files do (`network_mode: host` via
-`docker-compose-host.yml` / `docker-compose-host-bundle.yml`, see "Network
-egress" in the README). When a lookup does fail, the error lists
-**every** resolved address with its own error (instead of only the family Go
-tried first), and it names the fix when the IPv6 addresses are the unreachable
-ones.
+IPv4-only unless it is created with IPv6 enabled, so a container on an IPv4-only
+network has no IPv6 route even when the machine that runs it does, and a registry
+that only answers over IPv6 is then unreachable. Pinning the family only replaced
+a timeout with an immediate `connect: network is unreachable`; the fix is to give
+the container an IPv6 route. Both shipped compose files already enable IPv6 on
+their compose network (`enable_ipv6: true` with a ULA subnet), and the host-network
+files (`network_mode: host` via `docker-compose-host.yml` /
+`docker-compose-host-bundle.yml`) remain alternatives; see "Network egress" in
+the README. When a lookup does fail, the error lists **every** resolved address
+with its own error (instead of only the family Go tried first), and it names the
+route to check when the IPv6 addresses are the unreachable ones.
 
 `GET /api/admin/expiry/whois-parsers` answers the stored rules. A fresh install
 starts with the built-in table of `models.DefaultWhoisParsers()` (the TLDs
