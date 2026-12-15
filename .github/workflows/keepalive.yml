@@ -3,7 +3,7 @@ name: 🔄 Keepalive Workflow
 on:
   schedule:
     # Runs every Sunday at 5:45 AM UTC. The commit is only created when the
-    # last commit is at least 51 days old (GitHub disables scheduled
+    # last commit is at least 44 days old (GitHub disables scheduled
     # workflows after 60 days without repository activity).
     - cron: '45 5 * * 0'
   # Allows manual runs from the GitHub UI for testing (always commits)
@@ -26,7 +26,7 @@ jobs:
           last=$(git log -1 --format=%ct)
           age=$(( ($(date +%s) - last) / 86400 ))
           echo "Last commit is ${age} day(s) old."
-          if [ "$EVENT_NAME" = "schedule" ] && [ "$age" -lt 51 ]; then
+          if [ "$EVENT_NAME" = "schedule" ] && [ "$age" -lt 44 ]; then
             echo "Repository is active — nothing to do."
             exit 0
           fi
