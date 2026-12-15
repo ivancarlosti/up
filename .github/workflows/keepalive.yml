@@ -2,9 +2,12 @@ name: 🔄 Keepalive Workflow
 
 on:
   schedule:
-    # Runs every Sunday at 5:45 AM UTC
-    - cron: '45 5 * * 0'
-  # Allows manual runs from the GitHub UI for testing
+    # Runs daily at 5:45 AM UTC. The commit is only created when the last
+    # commit is at least 45 days old: cron cannot express a 45-day period,
+    # and GitHub disables scheduled workflows after 60 days without
+    # repository activity.
+    - cron: '45 5 * * *'
+  # Allows manual runs from the GitHub UI for testing (always commits)
   workflow_dispatch:
 
 jobs:
@@ -18,7 +21,16 @@ jobs:
         uses: actions/checkout@v7
 
       - name: 💓 Keep repository active
+        env:
+          EVENT_NAME: ${{ github.event_name }}
         run: |
+          last=$(git log -1 --format=%ct)
+          age=$(( ($(date +%s) - last) / 86400 ))
+          echo "Last commit is ${age} day(s) old."
+          if [ "$EVENT_NAME" = "schedule" ] && [ "$age" -lt 45 ]; then
+            echo "Repository is active — nothing to do."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git commit --allow-empty -m "Chore: Keep repository active [skip ci]"
