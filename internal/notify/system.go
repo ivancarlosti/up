@@ -107,8 +107,9 @@ func (m Message) TargetLabel() string {
 
 // MetricLine describes the rule of a hardware alert:
 //
-//	down  - "the machine stopped reporting"
-//	cpu   - "cpu 92.4% (threshold 80%, sustained 5 min)"
+//	down      - "the machine stopped reporting"
+//	cpu       - "cpu 92.4% (threshold 80%, sustained 5 min)"
+//	container - "container 2 (threshold 1)"
 //
 // It is empty for every monitor event, which has no metric.
 func (m Message) MetricLine() string {
@@ -124,7 +125,10 @@ func (m Message) MetricLine() string {
 	case "":
 		return ""
 	}
-	line := fmt.Sprintf("%s %.1f%% (threshold %.0f%%", m.SystemMetric, m.SystemValue, m.SystemThreshold)
+	metric := models.SystemAlertMetric(m.SystemMetric)
+	line := fmt.Sprintf("%s %s (threshold %s", m.SystemMetric,
+		models.FormatSystemAlertValue(metric, m.SystemValue),
+		models.FormatSystemAlertThreshold(metric, m.SystemThreshold))
 	if m.SystemMinMinutes > 0 {
 		line += fmt.Sprintf(", sustained %d min", m.SystemMinMinutes)
 	}

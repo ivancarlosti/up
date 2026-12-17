@@ -290,6 +290,7 @@ var syncEntities = map[string]string{
 	models.EntityStatusPage:           "status_pages",
 	models.EntityStatusPageSubscriber: "status_page_subscribers",
 	models.EntityNotification:         "notifications",
+	models.EntitySystem:               "systems",
 }
 
 // SyncIdentity is the sync identity of one local row.
@@ -737,6 +738,46 @@ func (e *SyncEmitter) MonitorUUIDsOfNotification(ctx context.Context, tx *gorm.D
 		`SELECT m.uuid FROM monitors m
 		   JOIN monitor_notifications l ON l.monitor_id = m.id
 		  WHERE l.notification_id = ? ORDER BY m.uuid`, notificationID)
+}
+
+// SystemUUIDsOfNotification reads the uuids of the hardware systems a channel is
+// linked to.
+func (e *SyncEmitter) SystemUUIDsOfNotification(ctx context.Context, tx *gorm.DB, notificationID uint) ([]string, error) {
+	if e.skip(ctx) {
+		return nil, nil
+	}
+	return uuidList(ctx, tx,
+		`SELECT s.uuid FROM systems s
+		   JOIN system_notifications l ON l.system_id = s.id
+		  WHERE l.notification_id = ? ORDER BY s.uuid`, notificationID)
+}
+
+// TombstoneSystemNotificationLinks publishes the removal of every machine link a
+// channel had.
+//
+// The notification row itself is already gone when this runs, so the relation is
+// addressed by the uuids read BEFORE the delete instead of re-reading the channel.
+func (e *SyncEmitter) TombstoneSystemNotificationLinks(ctx context.Context, tx *gorm.DB, notificationUUID string, systemUUIDs []string) error {
+	if e.skip(ctx) || notificationUUID == "" {
+		return nil
+	}
+	sorted := append([]string(nil), systemUUIDs...)
+	sort.Strings(sorted)
+	for _, systemUUID := range sorted {
+		if systemUUID == "" {
+			continue
+		}
+		uuid := models.SystemNotificationUUID(systemUUID, notificationUUID)
+		if err := e.emitLink(ctx, tx, models.EntitySystemNotification, uuid, false, func() ([]byte, error) {
+			return json.Marshal(models.SystemNotificationPayload{
+				SystemUUID:       systemUUID,
+				NotificationUUID: notificationUUID,
+			})
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // SnapshotMonitorLinks reads the relations a monitor has right now.

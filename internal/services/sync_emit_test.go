@@ -8,6 +8,26 @@ import (
 	"github.com/ivancarlosti/up/internal/models"
 )
 
+// TestSyncEntitiesCoversRowUUIDTargets pins the table behind RowUUID for every
+// entity whose local id is resolved to a uuid before emitting a change. The
+// system mapping was missing once, which made every save of the hardware alert
+// channels fail with "unknown sync entity \"system\"".
+func TestSyncEntitiesCoversRowUUIDTargets(t *testing.T) {
+	for _, entity := range []string{
+		models.EntityMonitor,
+		models.EntityMonitorGroup,
+		models.EntityMonitorTemplate,
+		models.EntityStatusPage,
+		models.EntityStatusPageSubscriber,
+		models.EntityNotification,
+		models.EntitySystem,
+	} {
+		if syncEntities[entity] == "" {
+			t.Errorf("RowUUID(%q) has no table mapping", entity)
+		}
+	}
+}
+
 // TestBuildMonitorPayloadKeepsLocalIdentityOffTheWire pins the one rule that
 // makes the protocol safe: a local id never travels. A receiver that received
 // `"id":42` would either clash with one of its own rows or, worse, silently

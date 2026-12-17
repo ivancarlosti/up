@@ -88,8 +88,9 @@ function blankChannel(): Notification {
     created_at: '',
     updated_at: '',
     // Computed by the API for its responses (the links are stored on the monitor
-    // side): it is only read here, never written back.
+    // and system sides): they are only read here, never written back.
     monitor_ids: [],
+    system_ids: [],
     config: { smtp: blankSMTP() },
   }
 }
@@ -166,6 +167,16 @@ function channelTarget(channel: Notification): string {
  */
 function linkedMonitors(channel: Notification): number {
   return channel.monitor_ids?.length ?? 0
+}
+
+/** linkedSystems is how many hardware systems a channel is attached to. */
+function linkedSystems(channel: Notification): number {
+  return channel.system_ids?.length ?? 0
+}
+
+/** hasLinks tells whether the channel is attached to anything at all. */
+function hasLinks(channel: Notification): boolean {
+  return linkedMonitors(channel) > 0 || linkedSystems(channel) > 0
 }
 
 async function load(): Promise<void> {
@@ -252,9 +263,10 @@ function channelPayload(): Partial<Notification> {
     active: channel.active,
     is_default: channel.is_default,
     resend_interval_seconds: Number(channel.resend_interval_seconds) || 0,
-    // monitor_ids is deliberately not sent: the links belong to the monitor side
-    // (the monitor editor picks the channels) and the API computes the field for its
-    // responses, so a channel write never persisted it.
+    // monitor_ids and system_ids are deliberately not sent: the links belong to
+    // the monitor and system sides (the monitor editor and the system alerts
+    // dialog pick the channels) and the API computes the fields for its responses,
+    // so a channel write never persisted them.
     config,
   }
 }
@@ -274,6 +286,7 @@ async function save(): Promise<void> {
     const merged: Notification = {
       ...saved,
       monitor_ids: saved.monitor_ids ?? (index >= 0 ? channels.value[index].monitor_ids : []),
+      system_ids: saved.system_ids ?? (index >= 0 ? channels.value[index].system_ids : []),
     }
     if (index >= 0) channels.value.splice(index, 1, merged)
     else channels.value.push(merged)
@@ -353,9 +366,9 @@ onMounted(load)
             </p>
             <!-- A channel with no link cannot receive anything: saying it here is what
                  turns a silent installation into a fixable one. The links are made from
-                 the monitor editor. -->
+                 the monitor editor and the system alerts dialog. -->
             <p
-              v-if="linkedMonitors(channel) === 0"
+              v-if="!hasLinks(channel)"
               class="mt-1 text-[11px] text-muted-foreground opacity-80"
             >
               {{ t('notifications.linkedMonitorsHelp') }}
@@ -366,6 +379,7 @@ onMounted(load)
               {{ channel.active ? t('common.enabled') : t('common.disabled') }}
             </Badge>
             <Badge variant="outline">{{ t('notifications.linkedMonitors') }}: {{ linkedMonitors(channel) }}</Badge>
+            <Badge variant="outline">{{ t('notifications.linkedSystems') }}: {{ linkedSystems(channel) }}</Badge>
           </div>
         </div>
 

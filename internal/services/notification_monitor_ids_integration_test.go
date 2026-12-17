@@ -35,6 +35,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -62,7 +63,8 @@ func TestNotificationMonitorIDsLive(t *testing.T) {
 	}
 	// The tables are created when they are missing, so that a fresh scratch database
 	// works; AutoMigrate only ever adds what is absent.
-	if err := db.AutoMigrate(&models.Notification{}, &models.Monitor{}, &models.MonitorNotification{}); err != nil {
+	if err := db.AutoMigrate(&models.Notification{}, &models.Monitor{}, &models.MonitorNotification{},
+		&models.System{}, &models.SystemNotification{}); err != nil {
 		t.Fatalf("migrating the scratch database: %v", err)
 	}
 
@@ -112,6 +114,20 @@ func TestNotificationMonitorIDsLive(t *testing.T) {
 			t.Fatalf("linking the channel to monitor %d: %v", monitor.ID, err)
 		}
 	}
+	// A hardware system linked to the same channel: the admin card counts both.
+	system := &models.System{
+		UUID: uuid.NewString(), Name: "zz-verify-ids-system-" + suffix,
+		Enabled: true, TokenHash: "hash-" + suffix, Revision: 1,
+	}
+	if err := tx.Create(system).Error; err != nil {
+		t.Fatalf("creating the system: %v", err)
+	}
+	if err := tx.Create(&models.SystemNotification{
+		SystemID: system.ID, NotificationID: listened.ID,
+		OnDown: true, OnUp: true, OnThreshold: true, OnRecovered: true,
+	}).Error; err != nil {
+		t.Fatalf("linking the channel to the system: %v", err)
+	}
 	// The channel nobody listens to is the case that used to travel as null.
 	bare := channel("zz-verify-ids-bare-")
 	if err := tx.Create(bare).Error; err != nil {
@@ -134,6 +150,9 @@ func TestNotificationMonitorIDsLive(t *testing.T) {
 			t.Errorf("Get(listened).MonitorIDs = %v, missing monitor %d", read.MonitorIDs, monitor.ID)
 		}
 	}
+	if len(read.SystemIDs) != 1 || read.SystemIDs[0] != system.ID {
+		t.Errorf("Get(listened).SystemIDs = %v, want [%d]", read.SystemIDs, system.ID)
+	}
 	assertMonitorIDsArray(t, "Get(listened)", read, false)
 
 	if read, err = service.Get(ctx, bare.ID); err != nil {
@@ -145,9 +164,25 @@ func TestNotificationMonitorIDsLive(t *testing.T) {
 	if len(read.MonitorIDs) != 0 {
 		t.Errorf("Get(unlinked).MonitorIDs = %v, want none", read.MonitorIDs)
 	}
+	if read.SystemIDs == nil || len(read.SystemIDs) != 0 {
+		t.Errorf("Get(unlinked).SystemIDs = %v, want an empty non-nil list", read.SystemIDs)
+	}
 	// This is the exact payload the card of the page breaks on: null is not a list,
 	// and the render of the card takes the whole channel box down with it.
 	assertMonitorIDsArray(t, "Get(unlinked)", read, true)
+
+	list, err := service.List(ctx)
+	if err != nil {
+		t.Fatalf("listing the channels: %v", err)
+	}
+	for _, item := range list {
+		if item.ID == listened.ID && (len(item.SystemIDs) != 1 || item.SystemIDs[0] != system.ID) {
+			t.Errorf("List().SystemIDs for the listened channel = %v, want [%d]", item.SystemIDs, system.ID)
+		}
+		if item.ID == bare.ID && (item.SystemIDs == nil || len(item.SystemIDs) != 0) {
+			t.Errorf("List().SystemIDs for the unlinked channel = %v, want an empty non-nil list", item.SystemIDs)
+		}
+	}
 
 	// The update leg is the one that regressed on screen: the dialog sends the
 	// channel without its links (see AdminNotificationsView.channelPayload), which
@@ -206,12 +241,14 @@ func assertMonitorIDsArray(t *testing.T, what string, channel *models.Notificati
 	if err := json.Unmarshal(payload, &wire); err != nil {
 		t.Fatalf("decoding the encoded channel: %v", err)
 	}
-	raw := string(wire["monitor_ids"])
-	if !strings.HasPrefix(raw, "[") {
-		t.Errorf("%s encodes monitor_ids as %s, want a JSON array", what, raw)
-		return
-	}
-	if wantEmpty && raw != "[]" {
-		t.Errorf("%s encodes monitor_ids as %s, want [] for a channel nobody listens to", what, raw)
+	for _, field := range []string{"monitor_ids", "system_ids"} {
+		raw := string(wire[field])
+		if !strings.HasPrefix(raw, "[") {
+			t.Errorf("%s encodes %s as %s, want a JSON array", what, field, raw)
+			continue
+		}
+		if wantEmpty && raw != "[]" {
+			t.Errorf("%s encodes %s as %s, want [] for a channel nobody listens to", what, field, raw)
+		}
 	}
 }

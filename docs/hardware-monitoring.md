@@ -275,8 +275,8 @@ no `notification_logs` row.
 |---|---|---|
 | the down rule fires | `system_down` | `on_down` |
 | the machine reports again | `system_up` | `on_up` |
-| a threshold rule fires | `system_threshold` | `on_threshold` |
-| it comes back under | `system_recovered` | `on_recovered` |
+| any threshold or count rule fires (including `container` and `smart`) | `system_threshold` | `on_threshold` |
+| it comes back under or below its threshold | `system_recovered` | `on_recovered` |
 
 The Systems page reads the same rules back: its summary boxes are filters built on
 them (`High CPU`, `High memory`, `High disk` compare the latest sample with the

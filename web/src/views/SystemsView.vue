@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
 import {
+  BellRing,
   Container as ContainerIcon,
   Copy,
   HardDrive,
@@ -259,6 +260,13 @@ function openAlerts(system: System): void {
   alertsOpen.value = true
 }
 
+/** openAlertsForSystem opens the alerts dialog from a container row. */
+function openAlertsForSystem(systemId: number, systemName: string): void {
+  const system = store.systems.find((candidate) => candidate.id === systemId)
+    ?? ({ id: systemId, name: systemName } as System)
+  openAlerts(system)
+}
+
 /** confirmRotate replaces the token and shows it once. */
 async function confirmRotate(): Promise<void> {
   const system = rotateTarget.value
@@ -449,6 +457,7 @@ onBeforeUnmount(() => store.stopPolling())
                 :direction="containerSort.direction"
                 @toggle="sortContainersBy('network')"
               />
+              <th class="px-4 py-2 text-end font-medium">{{ t('common.actions') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -477,6 +486,19 @@ onBeforeUnmount(() => store.stopPolling())
               <td class="px-4 py-2 text-end tabular-nums">{{ formatBytes(container.mem_mb * 1024 * 1024) }}</td>
               <td class="px-4 py-2 text-end tabular-nums text-xs text-muted-foreground">
                 {{ formatBytes(container.net_sent) }} / {{ formatBytes(container.net_recv) }}
+              </td>
+              <td class="px-4 py-2">
+                <div class="flex items-center justify-end gap-1">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    :aria-label="t('systems.alertsButton')"
+                    :title="t('systems.alertsButton')"
+                    @click="openAlertsForSystem(container.system_id, container.system_name ?? '')"
+                  >
+                    <BellRing class="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </div>
               </td>
             </tr>
           </tbody>

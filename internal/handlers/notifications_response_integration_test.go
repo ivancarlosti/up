@@ -66,7 +66,8 @@ func TestNotificationResponseMonitorIDsLive(t *testing.T) {
 	if err != nil {
 		t.Fatalf("connecting: %v", err)
 	}
-	if err := db.AutoMigrate(&models.Notification{}, &models.Monitor{}, &models.MonitorNotification{}); err != nil {
+	if err := db.AutoMigrate(&models.Notification{}, &models.Monitor{}, &models.MonitorNotification{},
+		&models.System{}, &models.SystemNotification{}); err != nil {
 		t.Fatalf("migrating the scratch database: %v", err)
 	}
 
@@ -101,6 +102,7 @@ func TestNotificationResponseMonitorIDsLive(t *testing.T) {
 	}
 	// Before the fix this field was null: the handler echoed the request.
 	assertMonitorIDsWire(t, "POST /api/notifications", created, nil)
+	assertSystemIDsWire(t, "POST /api/notifications", created, nil)
 	if !hasTimestamp(t, created, "created_at") {
 		t.Errorf("POST /api/notifications answered created_at=%s, want the stored instant",
 			string(created["created_at"]))
@@ -124,6 +126,19 @@ func TestNotificationResponseMonitorIDsLive(t *testing.T) {
 	if err := tx.Model(&models.MonitorNotification{}).Create(link).Error; err != nil {
 		t.Fatalf("linking the channel: %v", err)
 	}
+	system := &models.System{
+		UUID: models.NewSystemUUID(), Name: "zz-verify-response-system-" + suffix,
+		Enabled: true, TokenHash: "hash-" + suffix, Revision: 1,
+	}
+	if err := tx.Create(system).Error; err != nil {
+		t.Fatalf("creating the system: %v", err)
+	}
+	if err := tx.Create(&models.SystemNotification{
+		SystemID: system.ID, NotificationID: id,
+		OnDown: true, OnUp: true, OnThreshold: true, OnRecovered: true,
+	}).Error; err != nil {
+		t.Fatalf("linking the channel to the system: %v", err)
+	}
 
 	renamed := fmt.Sprintf(`{"name":"zz-verify-response-renamed-%s","type":"webhook","active":true,`+
 		`"resend_interval_seconds":300,"config":{"webhook":{"url":"https://hooks.example.com/up"}}}`, suffix)
@@ -135,6 +150,7 @@ func TestNotificationResponseMonitorIDsLive(t *testing.T) {
 	// The edit is the case that regressed on screen: the box of the channel left the
 	// page and only the delivery history stayed.
 	assertMonitorIDsWire(t, fmt.Sprintf("PUT /api/notifications/%d", id), saved, []uint{monitor.ID})
+	assertSystemIDsWire(t, fmt.Sprintf("PUT /api/notifications/%d", id), saved, []uint{system.ID})
 	var name string
 	if err := json.Unmarshal(saved["name"], &name); err != nil {
 		t.Fatalf("decoding the name of the answer: %v", err)
@@ -154,6 +170,14 @@ func TestNotificationResponseMonitorIDsLive(t *testing.T) {
 	}
 	if rows != 1 {
 		t.Errorf("the channel has %d links left, want 1", rows)
+	}
+	var systemRows int64
+	if err := tx.Model(&models.SystemNotification{}).
+		Where("notification_id = ?", id).Count(&systemRows).Error; err != nil {
+		t.Fatalf("counting the system links: %v", err)
+	}
+	if systemRows != 1 {
+		t.Errorf("the channel has %d system links left, want 1", systemRows)
 	}
 }
 
@@ -205,6 +229,36 @@ func assertMonitorIDsWire(t *testing.T, what string, body map[string]json.RawMes
 	for index, id := range want {
 		if ids[index] != id {
 			t.Errorf("%s answered monitor_ids=%s, want %v", what, raw, want)
+			return
+		}
+	}
+}
+
+// assertSystemIDsWire pins the wire shape of `system_ids` the same way.
+func assertSystemIDsWire(t *testing.T, what string, body map[string]json.RawMessage, want []uint) {
+	t.Helper()
+	raw, ok := body["system_ids"]
+	if !ok {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("%s answered no system_ids at all: %v", what, err)
+		}
+		t.Fatalf("%s answered no system_ids at all: %s", what, encoded)
+	}
+	if !strings.HasPrefix(string(raw), "[") {
+		t.Fatalf("%s answered system_ids=%s, want a JSON array", what, raw)
+	}
+	var ids []uint
+	if err := json.Unmarshal(raw, &ids); err != nil {
+		t.Fatalf("%s answered system_ids=%s, which is not a list of ids: %v", what, raw, err)
+	}
+	if len(ids) != len(want) {
+		t.Errorf("%s answered system_ids=%s, want %v", what, raw, want)
+		return
+	}
+	for index, id := range want {
+		if ids[index] != id {
+			t.Errorf("%s answered system_ids=%s, want %v", what, raw, want)
 			return
 		}
 	}

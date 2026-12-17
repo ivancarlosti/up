@@ -70,18 +70,31 @@ func (s *NotificationService) notificationLinkMonitors(ctx context.Context, tx *
 	return s.emit.MonitorUUIDsOfNotification(ctx, tx, id)
 }
 
-// tombstoneNotification publishes the removal of a channel and of its monitor links.
-func (s *NotificationService) tombstoneNotification(ctx context.Context, tx *gorm.DB, uuid string, monitorUUIDs []string) error {
+// notificationLinkSystems reads the hardware systems a channel is linked to, so
+// their links can be tombstoned before the rows disappear.
+func (s *NotificationService) notificationLinkSystems(ctx context.Context, tx *gorm.DB, id uint) ([]string, error) {
+	if s.emit == nil {
+		return nil, nil
+	}
+	return s.emit.SystemUUIDsOfNotification(ctx, tx, id)
+}
+
+// tombstoneNotification publishes the removal of a channel and of its monitor and
+// system links.
+func (s *NotificationService) tombstoneNotification(ctx context.Context, tx *gorm.DB, uuid string, monitorUUIDs, systemUUIDs []string) error {
 	if s.emit == nil || uuid == "" {
 		return nil
 	}
 	if err := s.emit.TombstoneNotificationLinks(ctx, tx, uuid, monitorUUIDs); err != nil {
 		return err
 	}
+	if err := s.emit.TombstoneSystemNotificationLinks(ctx, tx, uuid, systemUUIDs); err != nil {
+		return err
+	}
 	return s.emit.EmitDelete(ctx, tx, models.EntityNotification, uuid)
 }
 
-// List returns every channel with the monitors it is linked to.
+// List returns every channel with the monitors and systems it is linked to.
 func (s *NotificationService) List(ctx context.Context) ([]*models.Notification, error) {
 	var notifications []*models.Notification
 	if err := s.db.WithContext(ctx).Order("name ASC").Find(&notifications).Error; err != nil {
@@ -91,14 +104,26 @@ func (s *NotificationService) List(ctx context.Context) ([]*models.Notification,
 	if err := s.db.WithContext(ctx).Find(&links).Error; err != nil {
 		return nil, ErrInternal(err)
 	}
+	var systemLinks []models.SystemNotification
+	if err := s.db.WithContext(ctx).Find(&systemLinks).Error; err != nil {
+		return nil, ErrInternal(err)
+	}
 	byNotification := map[uint][]uint{}
 	for _, link := range links {
 		byNotification[link.NotificationID] = append(byNotification[link.NotificationID], link.MonitorID)
+	}
+	bySystemNotification := map[uint][]uint{}
+	for _, link := range systemLinks {
+		bySystemNotification[link.NotificationID] = append(bySystemNotification[link.NotificationID], link.SystemID)
 	}
 	for _, n := range notifications {
 		n.MonitorIDs = byNotification[n.ID]
 		if n.MonitorIDs == nil {
 			n.MonitorIDs = []uint{}
+		}
+		n.SystemIDs = bySystemNotification[n.ID]
+		if n.SystemIDs == nil {
+			n.SystemIDs = []uint{}
 		}
 	}
 	return notifications, nil
@@ -118,7 +143,12 @@ func (s *NotificationService) Get(ctx context.Context, id uint) (*models.Notific
 	if err != nil {
 		return nil, err
 	}
+	systemIDs, err := s.systemIDs(ctx, id)
+	if err != nil {
+		return nil, err
+	}
 	notification.MonitorIDs = monitorIDs
+	notification.SystemIDs = systemIDs
 	return &notification, nil
 }
 
@@ -226,7 +256,14 @@ func (s *NotificationService) Delete(ctx context.Context, id uint) error {
 		if err != nil {
 			return err
 		}
+		systemUUIDs, err := s.notificationLinkSystems(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		if err := tx.Where("notification_id = ?", id).Delete(&models.MonitorNotification{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("notification_id = ?", id).Delete(&models.SystemNotification{}).Error; err != nil {
 			return err
 		}
 		if err := tx.Where("notification_id = ?", id).Delete(&models.NotificationLog{}).Error; err != nil {
@@ -235,7 +272,7 @@ func (s *NotificationService) Delete(ctx context.Context, id uint) error {
 		if err := tx.Delete(&models.Notification{}, id).Error; err != nil {
 			return err
 		}
-		return s.tombstoneNotification(ctx, tx, uuid, monitorUUIDs)
+		return s.tombstoneNotification(ctx, tx, uuid, monitorUUIDs, systemUUIDs)
 	})
 	if err != nil {
 		return ErrInternal(fmt.Errorf("deleting notification %d: %w", id, err))
@@ -253,6 +290,18 @@ func (s *NotificationService) monitorIDs(ctx context.Context, notificationID uin
 	ids := make([]uint, 0, len(links))
 	for _, link := range links {
 		ids = append(ids, link.MonitorID)
+	}
+	return ids, nil
+}
+
+func (s *NotificationService) systemIDs(ctx context.Context, notificationID uint) ([]uint, error) {
+	var links []models.SystemNotification
+	if err := s.db.WithContext(ctx).Where("notification_id = ?", notificationID).Find(&links).Error; err != nil {
+		return nil, ErrInternal(err)
+	}
+	ids := make([]uint, 0, len(links))
+	for _, link := range links {
+		ids = append(ids, link.SystemID)
 	}
 	return ids, nil
 }

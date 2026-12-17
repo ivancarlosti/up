@@ -64,8 +64,8 @@ the alert rules of that machine rather than by a probe:
 |---|---|---|
 | `system_down` | the `down` rule fires: the agent stopped reporting for the listing grace plus the configured minutes | `on_down` |
 | `system_up` | that rule recovers (samples resume) and it had fired | `on_up` |
-| `system_threshold` | a numeric rule (`cpu`, `memory`, `disk`) crosses its threshold, sustained over its window | `on_threshold` |
-| `system_recovered` | that rule comes back under and it had fired | `on_recovered` |
+| `system_threshold` | any metric rule crosses its threshold: a numeric rule sustained over its window or a count rule (`container`, `smart`) reaching its threshold | `on_threshold` |
+| `system_recovered` | that rule comes back under or below its threshold and it had fired | `on_recovered` |
 
 They are delivered to the channels linked to the **machine**, which is a separate
 list from the monitor links: a channel may watch the probes, the boxes or both.
@@ -79,8 +79,8 @@ and a recovery is only announced when the alert had actually fired.
 The payload keeps the shape of a status event (`event`, `monitor`, `type`,
 `target`, `status`, `message`, `node`, `timestamp`, `dashboard_url`) and adds the
 hardware fields for a consumer that wants to route a box apart from a probe:
-`system`, `system_host`, `metric` (`down`, `cpu`, `memory`, `disk`), `value`,
-`threshold` (numeric rules only) and `min_minutes`.
+`system`, `system_host`, `metric` (`down`, `cpu`, `memory`, `disk`, `container`,
+`smart`, ...), `value`, `threshold` (every rule except `down`) and `min_minutes`.
 
 ## 2. Channels
 
@@ -474,12 +474,12 @@ equivalents).
 Link channels to a monitor through the monitor payload (`notification_ids`), or
 with the channel checkboxes of the monitor editor in the UI: that is the **only**
 place a link is created (besides the cluster sync). A channel write ignores
-`monitor_ids`, and `GET /api/notifications` computes it from the links, which is
+`monitor_ids` and `system_ids`, and `GET /api/notifications` computes them from the links, which is
 what the "linked monitors" badge on each card counts.
 
 Only the writable fields belong in the body: `name`, `type`, `active`,
 `is_default`, `resend_interval_seconds` and `config`. `id`, `created_at`,
-`updated_at` and `monitor_ids` are read-only - sending an empty `created_at` back
+`updated_at`, `monitor_ids` and `system_ids` are read-only - sending an empty `created_at` back
 is rejected with `ERR_INVALID_PAYLOAD` ("cannot parse ...") - and the numbers stay
 numbers (`"port": 587`, never `"587"`). See `docs/api.md` §5.
 

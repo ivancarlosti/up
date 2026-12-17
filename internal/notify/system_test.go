@@ -43,6 +43,14 @@ func TestNewSystemMessagePinsTheTitleAndTheLink(t *testing.T) {
 	if strings.Contains(msg.Text(), "Type    : system") {
 		t.Errorf("the text body prints a probe type for a machine:\n%s", msg.Text())
 	}
+
+	// A state rule is a count, not a percentage.
+	containerRule := models.SystemAlertRule{Metric: models.SystemAlertContainer, Enabled: true, Threshold: 2}
+	countMsg := NewSystemMessage(models.EventSystemThreshold, machine(), containerRule, 3,
+		"3 unhealthy containers (threshold 2)", "up-node-1", "")
+	if !strings.Contains(countMsg.Text(), "Metric  : container 3 (threshold 2)") {
+		t.Errorf("the text body does not describe the count rule:\n%s", countMsg.Text())
+	}
 }
 
 // TestNewSystemMessageRecoveryIsUp pins the status of the recovery edges.

@@ -75,7 +75,12 @@ func TestSystemAlertsLive(t *testing.T) {
 	cfg := &config.Config{NodeID: "verify", AppURL: "https://up.example"}
 
 	systemSvc := NewSystemService(tx, cfg, log)
+	// Wire the emitter the way the server does: even with clustering disabled the
+	// alert save resolves the system and channel uuids before the emitter skips
+	// the outbox, so a missing entity mapping must fail this check.
+	systemSvc.SetSyncEmitter(NewSyncEmitter(tx, cfg, log))
 	notifications := NewNotificationService(tx, cfg, log, notify.NewEngine(log, 5*time.Second))
+	notifications.SetSyncEmitter(NewSyncEmitter(tx, cfg, log))
 	alerts := NewSystemAlertService(tx, cfg, log)
 	alerts.SetSystemService(systemSvc)
 	alerts.SetNotificationService(notifications)

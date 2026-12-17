@@ -82,6 +82,7 @@ export interface Notification {
   created_at: string
   updated_at: string
   monitor_ids: number[]
+  system_ids: number[]
 }
 
 export interface ClusterNode {

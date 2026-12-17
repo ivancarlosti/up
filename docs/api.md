@@ -452,7 +452,7 @@ See `docs/monitors.md` §8 for the format details.
 
 | Method | Path | Notes |
 |---|---|---|
-| GET | `/api/notifications` | list with `monitor_ids` |
+| GET | `/api/notifications` | list with `monitor_ids` and `system_ids` |
 | GET | `/api/notifications/:id` | single channel |
 | POST | `/api/notifications` | create (see `docs/notifications.md`) |
 | PUT | `/api/notifications/:id` | update |
@@ -474,7 +474,7 @@ the wire too (`{"port": 587}`, never `{"port": "587"}`: the numeric inputs of th
 UI emit strings, the API does not accept them).
 
 The response of both endpoints is the stored channel with the read-only fields
-computed, exactly like the two `GET`s: `monitor_ids` is an array (`[]` when the
+computed, exactly like the two `GET`s: `monitor_ids` and `system_ids` are arrays (`[]` when the
 channel is linked to nothing, never `null`) and `created_at`/`updated_at` carry
 the persisted timestamps.
 

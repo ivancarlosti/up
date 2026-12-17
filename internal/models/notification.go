@@ -59,8 +59,11 @@ type Notification struct {
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 
-	// MonitorIDs is filled by the service layer for the API responses.
+	// MonitorIDs and SystemIDs are filled by the service layer for the API
+	// responses: a channel can notify monitors, hardware systems or both, and the
+	// admin card shows both link counts.
 	MonitorIDs []uint `gorm:"-" json:"monitor_ids"`
+	SystemIDs  []uint `gorm:"-" json:"system_ids"`
 }
 
 // BeforeCreate fills the sync identity of a new channel (see models.Monitor).
