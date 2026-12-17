@@ -1,3 +1,5 @@
+## [10.15.1](https://github.com/ivancarlosti/up/compare/v10.15.0...v10.15.1) (2026-12-17)
+
 # [10.15.0](https://github.com/ivancarlosti/up/compare/v10.14.2...v10.15.0) (2026-12-14)
 
 
