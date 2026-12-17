@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, ChevronUp, ChevronsUpDown } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, ChevronsUpDown } from '@lucide/vue'
 import type { SortDirection } from '@/lib/sort'
 
 /**

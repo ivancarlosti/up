@@ -424,7 +424,7 @@ Two opt-in integration checks need a MariaDB/MySQL:
 ```sh
 docker run --rm -d --name up-verify -p 127.0.0.1:3307:3306 \
   -e MARIADB_ROOT_PASSWORD=verify -e MARIADB_DATABASE=up \
-  -e MARIADB_USER=up -e MARIADB_PASSWORD=verify mariadb:11
+  -e MARIADB_USER=up -e MARIADB_PASSWORD=verify mariadb:12.3.4
 # boot the server once against it, so the schema exists
 export UP_SCRATCH_DSN='up:verify@tcp(127.0.0.1:3307)/up?charset=utf8mb4&parseTime=true&loc=UTC'
 go test ./internal/services/ -run TestSystemLeaseLive -v

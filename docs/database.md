@@ -5,7 +5,7 @@
 > manages its own schema with GORM `AutoMigrate` on every boot.
 >
 > `docker/docker-compose-bundle.yml` is the optional self-contained variant: it
-> adds a `mariadb:11` service (volume `mariadb_data`, credentials taken from the
+> adds a `mariadb:12.3.4` service (volume `mariadb_data`, credentials taken from the
 > same `docker/.env`) and is addressed by its compose **service name**, i.e.
 > `DB_HOST=mariadb`. Everything below applies to both.
 >

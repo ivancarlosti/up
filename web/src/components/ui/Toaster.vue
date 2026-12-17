@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { AlertTriangle, CheckCircle2, Info, X } from 'lucide-vue-next'
+import { AlertTriangle, CheckCircle2, Info, X } from '@lucide/vue'
 import { useToastStore } from '@/stores/toast'
 import { cn } from '@/lib/utils'
 

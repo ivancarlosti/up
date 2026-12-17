@@ -8,31 +8,31 @@
 
 | Tool | Version used | Why |
 |---|---|---|
-| Go | **1.27.3** | `github.com/nicholas-fedor/shoutrrr` requires `go 1.27`; `go.mod` pins the patched toolchain (GO-2026-6809 is fixed in 1.27.3) |
-| Node.js | **24.21.0 LTS (Krypton)** | Vite 8 / vue-i18n 11 require Node >= 22.12 |
+| Go | **1.27.5** | `github.com/nicholas-fedor/shoutrrr` requires `go 1.27`; `go.mod` pins the patched toolchain (latest 1.27.x stdlib fixes included) |
+| Node.js | **26.15.0 LTS** | Vite 8 / vue-i18n 11 / vue-router 5 require modern Node |
 | Docker | 29.x + Compose v2 | image build and end-to-end testing |
-| MariaDB | 11.8 (container) | the database is always external |
+| MariaDB | 12.3.4 (container) | the database is always external |
 | python3 + PIL | optional tooling | icon generation (`favicon.ico`) |
 
 Installation without `sudo` (everything under `~/.local`, the pattern already
 used on this machine):
 
 ```bash
-# Go 1.27.3
+# Go 1.27.5
 cd /tmp
-curl -fsSLO https://dl.google.com/go/go1.27.3.linux-amd64.tar.gz
-echo "65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40  go1.27.3.linux-amd64.tar.gz" | sha256sum -c -
-mkdir -p ~/.local && tar -C ~/.local -xzf go1.27.3.linux-amd64.tar.gz
-grep -q 'local/go/bin' ~/.bashrc || printf '\n# Go 1.27.3\nexport PATH="$HOME/.local/go/bin:$PATH"\n' >> ~/.bashrc
+curl -fsSLO https://dl.google.com/go/go1.27.5.linux-amd64.tar.gz
+echo "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91  go1.27.5.linux-amd64.tar.gz" | sha256sum -c -
+mkdir -p ~/.local && tar -C ~/.local -xzf go1.27.5.linux-amd64.tar.gz
+grep -q 'local/go/bin' ~/.bashrc || printf '\n# Go 1.27.5\nexport PATH="$HOME/.local/go/bin:$PATH"\n' >> ~/.bashrc
 
-# Node 24.21.0 LTS
-curl -fsSLO https://nodejs.org/dist/v24.21.0/node-v24.21.0-linux-x64.tar.xz
-echo "fd8e59d5a511510f6a298afb548f18c7d2b1be404d8b4a27d94fbe49f56cb2d6  node-v24.21.0-linux-x64.tar.xz" | sha256sum -c -
-tar -C ~/.local -xJf node-v24.21.0-linux-x64.tar.xz
-grep -q 'node-v24.21.0-linux-x64' ~/.bashrc || printf '\n# Node.js 24.21.0 LTS\nexport PATH="$HOME/.local/node-v24.21.0-linux-x64/bin:$PATH"\n' >> ~/.bashrc
+# Node 26.15.0 LTS
+curl -fsSLO https://nodejs.org/dist/v26.15.0/node-v26.15.0-linux-x64.tar.xz
+echo "8cca2e7a67e8e7d21ba7929638b18c5ad1c77a3229c1105b687dd1522b7c3fc6  node-v26.15.0-linux-x64.tar.xz" | sha256sum -c -
+tar -C ~/.local -xJf node-v26.15.0-linux-x64.tar.xz
+grep -q 'node-v26.15.0-linux-x64' ~/.bashrc || printf '\n# Node.js 26.15.0 LTS\nexport PATH="$HOME/.local/node-v26.15.0-linux-x64/bin:$PATH"\n' >> ~/.bashrc
 
 # verify
-export PATH="$HOME/.local/go/bin:$HOME/.local/node-v24.21.0-linux-x64/bin:$PATH"
+export PATH="$HOME/.local/go/bin:$HOME/.local/node-v26.15.0-linux-x64/bin:$PATH"
 go version && node -v && npm -v
 ```
 
@@ -53,7 +53,7 @@ docker run -d --name up-dev-mariadb \
   -p 3306:3306 \
   --health-cmd='healthcheck.sh --connect --innodb_initialized' \
   --health-interval=5s --health-timeout=5s --health-retries=20 \
-  mariadb:11
+  mariadb:12.3.4
 
 # wait for readiness
 until docker exec up-dev-mariadb healthcheck.sh --connect --innodb_initialized >/dev/null 2>&1; do sleep 2; done
@@ -107,7 +107,7 @@ Useful flags/behaviours:
 ## 5. Running the frontend
 
 ```bash
-export PATH="$HOME/.local/node-v24.21.0-linux-x64/bin:$PATH"
+export PATH="$HOME/.local/node-v26.15.0-linux-x64/bin:$PATH"
 cd web
 npm ci                 # install exactly the locked versions
 npm run dev            # http://localhost:5173, proxies /api (and the WS) to :3000
@@ -150,7 +150,7 @@ npm run smoke -- --url https://up.example.com   # against a running instance
 > which is enough to catch a broken boot.
 >
 > The driver lives in `web/scripts/browser.mjs`: it talks to Chrome through the
-> DevTools Protocol over the `WebSocket` client built into Node 24, so there is no
+> DevTools Protocol over the `WebSocket` client built into Node 26, so there is no
 > dependency to install. Every launch picks its own debugging port, so a Chrome
 > left over from a crashed run is never attached to (and its profile, with the
 > `localStorage` of the previous run, never reused). `web/scripts/smoke.mjs` is
@@ -449,7 +449,7 @@ Notes:
 
 ### The bundle: Up plus its own MariaDB
 
-`docker/docker-compose-bundle.yml` adds a `mariadb:11` service for machines
+`docker/docker-compose-bundle.yml` adds a `mariadb:12.3.4` service for machines
 without a database server. It is an alternative to `docker-compose.yml`, not a
 replacement: both read `docker/.env` and use the same container name (`up`), so
 running one means stopping the other.
@@ -500,7 +500,7 @@ carry the host's IPv6 route).
 | File | Database | `DB_HOST` |
 |---|---|---|
 | `docker/docker-compose-host.yml` | external | `127.0.0.1`, or wherever the host reaches it |
-| `docker/docker-compose-host-bundle.yml` | `mariadb:11` published on `127.0.0.1:${DB_HOST_PORT:-3306}` | `127.0.0.1` |
+| `docker/docker-compose-host-bundle.yml` | `mariadb:12.3.4` published on `127.0.0.1:${DB_HOST_PORT:-3306}` | `127.0.0.1` |
 
 ```bash
 cp docker/.env.example docker/.env                       # if it does not exist yet
@@ -594,7 +594,7 @@ an instance at a database that already holds rows and boot it twice:
 
 ```bash
 docker run -d --name up-backfill-check -e MARIADB_ROOT_PASSWORD=root \
-  -e MARIADB_DATABASE=up -p 3307:3306 mariadb:11
+  -e MARIADB_DATABASE=up -p 3307:3306 mariadb:12.3.4
 
 export DB_HOST=127.0.0.1 DB_PORT=3307 DB_DATABASE=up \
        DB_USERNAME=root DB_PASSWORD=root APP_URL=http://localhost:3005
@@ -626,10 +626,10 @@ databases, both in federated mode. The shared-database rig of §9 is not enough:
 docker network create up-federated
 docker run -d --name up-db1 --network up-federated \
   -e MARIADB_ROOT_PASSWORD=root -e MARIADB_DATABASE=up \
-  -e MARIADB_USER=up -e MARIADB_PASSWORD=secret mariadb:11
+  -e MARIADB_USER=up -e MARIADB_PASSWORD=secret mariadb:12.3.4
 docker run -d --name up-db2 --network up-federated \
   -e MARIADB_ROOT_PASSWORD=root -e MARIADB_DATABASE=up \
-  -e MARIADB_USER=up -e MARIADB_PASSWORD=secret mariadb:11
+  -e MARIADB_USER=up -e MARIADB_PASSWORD=secret mariadb:12.3.4
 
 docker run -d --name up-fed1 --network up-federated -p 3000:3000 --env-file docker/.env \
   -e DB_HOST=up-db1 -e DB_DATABASE=up -e DB_USERNAME=up -e DB_PASSWORD=secret \

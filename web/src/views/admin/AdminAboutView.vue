@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { BookOpen, Github, Globe2, HeartPulse, Network, ShieldCheck } from 'lucide-vue-next'
+import { BookOpen, GitBranch, Globe2, HeartPulse, Network, ShieldCheck } from '@lucide/vue'
 import Card from '@/components/ui/Card.vue'
 import { useAppStore } from '@/stores/app'
 
@@ -58,7 +58,7 @@ onMounted(async () => {
           <dt class="text-muted-foreground">{{ t('about.repository') }}</dt>
           <dd class="mt-0.5">
             <a class="inline-flex items-center gap-1 text-primary hover:underline" href="https://github.com/ivancarlosti/up" target="_blank" rel="noreferrer">
-              <Github class="h-3.5 w-3.5" aria-hidden="true" />
+              <GitBranch class="h-3.5 w-3.5" aria-hidden="true" />
               ivancarlosti/up
             </a>
           </dd>

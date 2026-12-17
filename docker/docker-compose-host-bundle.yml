@@ -74,7 +74,7 @@ services:
     restart: unless-stopped
 
   mariadb:
-    image: mariadb:11
+    image: mariadb:12.3.4
     container_name: up-mariadb
     # The schema, the user and the password are the ones docker/.env already
     # gives to the application (interpolated from the .env of this docker/

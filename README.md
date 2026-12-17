@@ -123,8 +123,8 @@ because a host-network container does not resolve the `mariadb` service name.
 ## Quick start (from source)
 
 ```bash
-# Go 1.27.3 and Node 24 are required (see docs/development.md for installs)
-export PATH="$HOME/.local/go/bin:$HOME/.local/node-v24.21.0-linux-x64/bin:$PATH"
+# Go 1.27.5 and Node 26 are required (see docs/development.md for installs)
+export PATH="$HOME/.local/go/bin:$HOME/.local/node-v26.15.0-linux-x64/bin:$PATH"
 
 cp docker/.env.example .env
 sed -i 's/host.docker.internal/127.0.0.1/' .env

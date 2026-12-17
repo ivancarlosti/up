@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Languages } from 'lucide-vue-next'
+import { Languages } from '@lucide/vue'
 import { useAppStore } from '@/stores/app'
 import { i18n, localeLabel, SUPPORTED_LOCALES } from '@/i18n'
 

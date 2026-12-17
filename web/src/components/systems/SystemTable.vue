@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { RouterLink } from 'vue-router'
-import { BellRing, KeyRound, Pencil, Plus, Trash2 } from 'lucide-vue-next'
+import { BellRing, KeyRound, Pencil, Plus, Trash2 } from '@lucide/vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'

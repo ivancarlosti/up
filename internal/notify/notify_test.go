@@ -223,7 +223,7 @@ func TestBuildWebhookURLCarriesOperatorURL(t *testing.T) {
 // TestWebhookServicePropsAreStable pins the derived reserved set: a shoutrrr upgrade that
 // adds a generic setting fails here instead of silently eating an operator parameter.
 func TestWebhookServicePropsAreStable(t *testing.T) {
-	want := []string{"contenttype", "disabletls", "messagekey", "method", "template", "title", "titlekey"}
+	want := []string{"contenttype", "disabletls", "messagekey", "method", "skiptlsverify", "template", "title", "titlekey"}
 	if len(webhookServiceProps) != len(want) {
 		t.Fatalf("webhookServiceProps = %v, want %v", webhookServiceProps, want)
 	}

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Boxes, Copy, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-vue-next'
+import { Boxes, Copy, Pencil, Plus, RefreshCw, Trash2, X } from '@lucide/vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'

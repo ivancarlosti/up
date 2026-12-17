@@ -15,7 +15,7 @@ import {
   SlidersHorizontal,
   Tags,
   Globe,
-} from 'lucide-vue-next'
+} from '@lucide/vue'
 import { storeToRefs } from 'pinia'
 import { useAppStore } from '@/stores/app'
 import { cn } from '@/lib/utils'

@@ -2,7 +2,7 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Loader2, LogOut, Menu, UserCircle2, Wifi, WifiOff, X } from 'lucide-vue-next'
+import { ChevronDown, Loader2, LogOut, Menu, UserCircle2, Wifi, WifiOff, X } from '@lucide/vue'
 import { storeToRefs } from 'pinia'
 import Button from '@/components/ui/Button.vue'
 import LocaleSwitcher from '@/components/layout/LocaleSwitcher.vue'

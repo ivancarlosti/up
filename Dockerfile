@@ -13,7 +13,7 @@
 # ---------------------------------------------------------------------------
 # Stage 1 - Frontend
 # ---------------------------------------------------------------------------
-FROM node:24-alpine3.24 AS web
+FROM node:26-alpine3.25 AS web
 WORKDIR /web
 
 # Dependency layer (cached while package.json / package-lock.json do not change)
@@ -27,7 +27,7 @@ RUN npm run build
 # ---------------------------------------------------------------------------
 # Stage 2 - Backend (embeds the frontend build through web/embed.go)
 # ---------------------------------------------------------------------------
-FROM golang:1.27.3-alpine3.24 AS build
+FROM golang:1.27.5-alpine3.25 AS build
 RUN apk add --no-cache git ca-certificates
 WORKDIR /src
 
@@ -53,7 +53,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
 # ---------------------------------------------------------------------------
 # Stage 3 - Runtime
 # ---------------------------------------------------------------------------
-FROM alpine:3.24
+FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates tzdata wget \
     && adduser -D -u 1000 -h /app up

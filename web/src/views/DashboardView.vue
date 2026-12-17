@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ListPlus, Plus, RefreshCw, Tags, Wand2 } from 'lucide-vue-next'
+import { ListPlus, Plus, RefreshCw, Tags, Wand2 } from '@lucide/vue'
 import { useI18n } from 'vue-i18n'
 import Alert from '@/components/ui/Alert.vue'
 import Button from '@/components/ui/Button.vue'
