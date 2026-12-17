@@ -1,3 +1,10 @@
+# [10.16.0](https://github.com/ivancarlosti/up/compare/v10.15.1...v10.16.0) (2026-12-17)
+
+
+### Features
+
+* **notifications:** expose system links and format count rule alerts ([0b03b7c](https://github.com/ivancarlosti/up/commit/0b03b7c238a65edd3724ed9975f803a81d13b81d))
+
 ## [10.15.1](https://github.com/ivancarlosti/up/compare/v10.15.0...v10.15.1) (2026-12-17)
 
 # [10.15.0](https://github.com/ivancarlosti/up/compare/v10.14.2...v10.15.0) (2026-12-14)
