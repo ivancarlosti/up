@@ -424,11 +424,27 @@ onBeforeUnmount(() => store.stopPolling())
               />
               <SortHeader
                 class="px-4 py-2"
-                :label="t('systems.state')"
-                column="status"
+                :label="t('systems.uptimeColumn')"
+                column="uptime"
                 :active="containerSort.key"
                 :direction="containerSort.direction"
-                @toggle="sortContainersBy('status')"
+                @toggle="sortContainersBy('uptime')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.state')"
+                column="health"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('health')"
+              />
+              <SortHeader
+                class="px-4 py-2"
+                :label="t('systems.update')"
+                column="update"
+                :active="containerSort.key"
+                :direction="containerSort.direction"
+                @toggle="sortContainersBy('update')"
               />
               <SortHeader
                 class="px-4 py-2"
@@ -477,10 +493,16 @@ onBeforeUnmount(() => store.stopPolling())
                 <Badge :variant="containerRunning(container.status) ? 'success' : 'secondary'">
                   {{ container.status || t('common.unknown') }}
                 </Badge>
-                <Badge v-if="container.health" class="ms-1" :variant="healthVariant(container.health)">
+              </td>
+              <td class="px-4 py-2">
+                <Badge v-if="container.health" :variant="healthVariant(container.health)">
                   {{ container.health }}
                 </Badge>
-                <Badge v-if="container.update_available" class="ms-1" variant="warning">{{ t('systems.updateAvailable') }}</Badge>
+                <span v-else class="text-xs text-muted-foreground">—</span>
+              </td>
+              <td class="px-4 py-2">
+                <Badge v-if="container.update_available" variant="warning">{{ t('systems.updateAvailable') }}</Badge>
+                <span v-else class="text-xs text-muted-foreground">—</span>
               </td>
               <td class="px-4 py-2 text-end tabular-nums">{{ formatPercent(container.cpu) }}</td>
               <td class="px-4 py-2 text-end tabular-nums">{{ formatBytes(container.mem_mb * 1024 * 1024) }}</td>

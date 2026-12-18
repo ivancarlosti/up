@@ -17,7 +17,7 @@ import type { TableSortState } from './table-sort'
  */
 
 /** The columns of the "all containers" table. */
-export type ContainerSortKey = 'name' | 'system' | 'status' | 'cpu' | 'memory' | 'network'
+export type ContainerSortKey = 'name' | 'system' | 'uptime' | 'health' | 'update' | 'cpu' | 'memory' | 'network'
 
 /** The columns of the container list of one machine (no `system`: they share it). */
 export type SystemContainerSortKey = Exclude<ContainerSortKey, 'system'>
@@ -28,6 +28,8 @@ export interface SortableContainer {
   /** Filled only by the "all containers" read. */
   system_name?: string
   status?: string
+  health?: string
+  update_available?: boolean
   cpu: number
   mem_mb: number
   net_sent: number
@@ -41,10 +43,27 @@ export type ContainerSortState = TableSortState<ContainerSortKey>
 export type SystemContainerSortState = TableSortState<SystemContainerSortKey>
 
 /** The columns accepted by loadContainerSort (guards a hand edited value). */
-export const containerSortKeys: ContainerSortKey[] = ['name', 'system', 'status', 'cpu', 'memory', 'network']
+export const containerSortKeys: ContainerSortKey[] = [
+  'name',
+  'system',
+  'uptime',
+  'health',
+  'update',
+  'cpu',
+  'memory',
+  'network',
+]
 
 /** The columns accepted by loadSystemContainerSort. */
-export const systemContainerSortKeys: SystemContainerSortKey[] = ['name', 'status', 'cpu', 'memory', 'network']
+export const systemContainerSortKeys: SystemContainerSortKey[] = [
+  'name',
+  'uptime',
+  'health',
+  'update',
+  'cpu',
+  'memory',
+  'network',
+]
 
 /** The key the "all containers" table remembers its sort in. */
 export const containerSortStorageKey = 'up.systems.containers.sort'
@@ -59,19 +78,46 @@ export const defaultContainerSort: ContainerSortState = { key: 'name', direction
 export const defaultSystemContainerSort: SystemContainerSortState = { key: 'name', direction: 'asc' }
 
 /**
- * statusRank orders the container states by what an operator looks for first.
+ * containerUptimeSeconds reads the human status Docker reports as a number of seconds.
  *
- * Docker reports a human string ("Up 2 days", "Exited (0) 3 hours ago") and not
- * the state field, so the comparison has to read it the way containerRunning
- * does: sorting ascending puts the running containers first and the stopped ones
- * last, which is the order the table is read in.
+ * The agent sends strings such as "Up 2 days", "Up About a minute" or
+ * "Exited (0) 3 hours ago", not the state field. A container that is not
+ * running has no uptime (-1) so ascending puts the stopped ones first and
+ * descending puts the longest running ones first.
  */
-function statusRank(status?: string): number {
+export function containerUptimeSeconds(status?: string): number {
   const value = (status ?? '').trim().toLowerCase()
-  if (value === '') return 3
-  if (value === 'running' || value.startsWith('up')) return 0
-  if (value === 'restarting' || value === 'paused' || value === 'created') return 1
-  return 2
+  if (value === '') return -1
+  if (value === 'running' || value === 'up') return 1
+  if (!value.startsWith('up')) return -1
+  const text = value.slice(2).trim()
+  if (text.startsWith('less than a second')) return 1
+  if (text.startsWith('about a minute')) return 60
+  if (text.startsWith('about an hour')) return 3600
+  const match = text.match(/^(?:about )?(\d+(?:\.\d+)?)\s*(second|minute|hour|day|week|month|year)s?/)
+  if (!match) return 1
+  const multipliers: Record<string, number> = {
+    second: 1,
+    minute: 60,
+    hour: 3600,
+    day: 86400,
+    week: 604800,
+    month: 2592000,
+    year: 31536000,
+  }
+  return Number(match[1]) * multipliers[match[2]]
+}
+
+/**
+ * healthRank orders the health verdicts good to bad, with no health check last,
+ * so whichever direction the operator picks the unhealthy ones stay together.
+ */
+function healthRank(health?: string): number {
+  const value = (health ?? '').trim().toLowerCase()
+  if (value === 'healthy') return 0
+  if (value === 'starting') return 1
+  if (value === 'unhealthy') return 2
+  return 3
 }
 
 /** compareContainers orders two rows for a column. */
@@ -89,8 +135,12 @@ export function compareContainers(
   switch (key) {
     case 'system':
       return sign * bySystem()
-    case 'status':
-      return sign * (statusRank(a.status) - statusRank(b.status)) || bySystem()
+    case 'uptime':
+      return sign * (containerUptimeSeconds(a.status) - containerUptimeSeconds(b.status)) || bySystem()
+    case 'health':
+      return sign * (healthRank(a.health) - healthRank(b.health)) || bySystem()
+    case 'update':
+      return sign * (Number(Boolean(a.update_available)) - Number(Boolean(b.update_available))) || bySystem()
     case 'cpu':
       return sign * (a.cpu - b.cpu) || bySystem()
     case 'memory':
