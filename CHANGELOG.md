@@ -1,3 +1,10 @@
+# [10.18.0](https://github.com/ivancarlosti/up/compare/v10.17.0...v10.18.0) (2026-12-18)
+
+
+### Features
+
+* **systems:** add GPU usage chart to system detail view ([f498888](https://github.com/ivancarlosti/up/commit/f498888fd57cb1fadb27f4066ee535bda2f37c8c))
+
 # [10.17.0](https://github.com/ivancarlosti/up/compare/v10.16.0...v10.17.0) (2026-12-18)
 
 
