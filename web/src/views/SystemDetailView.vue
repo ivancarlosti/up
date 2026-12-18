@@ -245,7 +245,7 @@ onBeforeUnmount(() => {
     </p>
 
     <!-- Charts ---------------------------------------------------------- -->
-    <div class="grid gap-3 lg:grid-cols-2">
+    <div class="grid gap-3 lg:grid-cols-2 lg:[&>*:last-child:nth-child(odd)]:col-span-2">
       <Card :title="t('systems.chartCpu')">
         <MetricChart :values="series((point) => point.cpu)" unit="percent" :details="cpuDetails" />
       </Card>
@@ -286,6 +286,9 @@ onBeforeUnmount(() => {
       </Card>
       <Card :title="t('systems.chartDiskWrite')">
         <MetricChart :values="series((point) => point.disk_write)" unit="rate" tone="text-status-degraded" />
+      </Card>
+      <Card v-if="series((point) => point.gpu_pct).some((value) => value > 0)" :title="t('systems.chartGpu')">
+        <MetricChart :values="series((point) => point.gpu_pct)" unit="percent" />
       </Card>
       <Card v-if="series((point) => point.temperature).some((value) => value > 0)" :title="t('systems.chartTemperature')">
         <MetricChart :values="series((point) => point.temperature)" unit="number" auto-scale tone="text-status-down" />

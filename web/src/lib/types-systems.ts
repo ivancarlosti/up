@@ -158,6 +158,7 @@ export interface SystemPoint {
   disk_read: number
   disk_write: number
   load_avg: number
+  gpu_pct: number
   temperature: number
   uptime: number
   containers: number

@@ -46,7 +46,7 @@ func (s *SystemService) Series(ctx context.Context, systemID uint, hours int) ([
 			CAST(AVG(disk_used) AS UNSIGNED) AS disk_used, MAX(disk_total) AS disk_total,
 			CAST(AVG(net_sent) AS UNSIGNED) AS net_sent, CAST(AVG(net_recv) AS UNSIGNED) AS net_recv,
 			CAST(AVG(disk_read) AS UNSIGNED) AS disk_read, CAST(AVG(disk_write) AS UNSIGNED) AS disk_write,
-			AVG(load_avg) AS load_avg, MAX(temperature) AS temperature,
+			AVG(load_avg) AS load_avg, AVG(gpu_pct) AS gpu_pct, MAX(temperature) AS temperature,
 			MAX(uptime) AS uptime, MAX(containers) AS containers`, step, step).
 		Where("system_id = ? AND created_at >= ?", systemID, since).
 		Group(fmt.Sprintf("FLOOR(UNIX_TIMESTAMP(created_at)/%d)", step)).

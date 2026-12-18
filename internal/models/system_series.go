@@ -26,6 +26,7 @@ type SystemPoint struct {
 	DiskRead    uint64    `json:"disk_read"`
 	DiskWrite   uint64    `json:"disk_write"`
 	LoadAvg     float64   `json:"load_avg"`
+	GpuPct      float64   `json:"gpu_pct"`
 	Temperature float64   `json:"temperature"`
 	Uptime      uint64    `json:"uptime"`
 	Containers  int       `json:"containers"`
