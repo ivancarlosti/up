@@ -1,3 +1,10 @@
+# [10.17.0](https://github.com/ivancarlosti/up/compare/v10.16.0...v10.17.0) (2026-12-18)
+
+
+### Features
+
+* **web:** add sortable uptime, health and update columns for containers ([c9b6d7a](https://github.com/ivancarlosti/up/commit/c9b6d7a45817cac82372024cfc008c767297b0d0))
+
 # [10.16.0](https://github.com/ivancarlosti/up/compare/v10.15.1...v10.16.0) (2026-12-17)
 
 
