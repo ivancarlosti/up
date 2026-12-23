@@ -1,3 +1,10 @@
+# [10.20.0](https://github.com/ivancarlosti/up/compare/v10.19.0...v10.20.0) (2026-12-23)
+
+
+### Features
+
+* **keyword-monitor:** add response header rules and explicit zero-redirect support ([9a42d10](https://github.com/ivancarlosti/up/commit/9a42d10e2880444234c0fbfa0751c7d2f79f52c7))
+
 # [10.19.0](https://github.com/ivancarlosti/up/compare/v10.18.0...v10.19.0) (2026-12-23)
 
 
