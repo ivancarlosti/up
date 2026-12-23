@@ -1,11 +1,39 @@
 package models
 
-import "strings"
+import (
+	"encoding/json"
+	"strings"
+)
 
 // Header is a single HTTP header (used by HTTP monitors and by webhooks).
 type Header struct {
 	Key   string `json:"key"`
 	Value string `json:"value"`
+}
+
+// ResponseHeaderRule is one assertion on a response header of a keyword monitor.
+// Match is one of ResponseHeaderMatches; Value is required for every mode except
+// "present"; Invert flips the assertion (the header must NOT match).
+type ResponseHeaderRule struct {
+	Header string `json:"header"`
+	Match  string `json:"match"`
+	Value  string `json:"value,omitempty"`
+	Invert bool   `json:"invert,omitempty"`
+}
+
+// Response header match modes.
+const (
+	ResponseHeaderPresent  = "present"
+	ResponseHeaderEquals   = "equals"
+	ResponseHeaderContains = "contains"
+	ResponseHeaderRegex    = "regex"
+	ResponseHeaderURLHost  = "url_host"
+)
+
+// ResponseHeaderMatches lists the match modes accepted by header rules.
+var ResponseHeaderMatches = []string{
+	ResponseHeaderPresent, ResponseHeaderEquals, ResponseHeaderContains,
+	ResponseHeaderRegex, ResponseHeaderURLHost,
 }
 
 // MonitorConfig holds every type specific option of a monitor. A single flat
@@ -17,24 +45,28 @@ type MonitorConfig struct {
 	// URL, Headers, the auth triplet and IgnoreTLS are also the WebSocket
 	// options: the upgrade is an HTTP request, so a ws/wss monitor carries the
 	// same URL, headers, credentials and TLS switch.
-	URL                 string   `json:"url,omitempty"`
-	Method              string   `json:"method,omitempty"`    // GET POST PUT PATCH DELETE HEAD OPTIONS
-	Encoding            string   `json:"encoding,omitempty"`  // json | form | raw | xml
-	Body                string   `json:"body,omitempty"`      // request body
-	Headers             []Header `json:"headers,omitempty"`   // dynamic key/value list
-	AuthType            string   `json:"auth_type,omitempty"` // none | basic | bearer
-	BasicUser           string   `json:"basic_user,omitempty"`
-	BasicPass           string   `json:"basic_pass,omitempty"`
-	BearerToken         string   `json:"bearer_token,omitempty"`
-	IgnoreTLS           bool     `json:"ignore_tls,omitempty"`            // ignore TLS/SSL errors
-	MaxRedirects        int      `json:"max_redirects,omitempty"`         // 0 = no redirect, default 10
-	CacheBuster         bool     `json:"cache_buster,omitempty"`          // append a random up_cachebuster parameter
-	AcceptedStatusCodes string   `json:"accepted_status_codes,omitempty"` // "200-299,301"
+	URL          string   `json:"url,omitempty"`
+	Method       string   `json:"method,omitempty"`    // GET POST PUT PATCH DELETE HEAD OPTIONS
+	Encoding     string   `json:"encoding,omitempty"`  // json | form | raw | xml
+	Body         string   `json:"body,omitempty"`      // request body
+	Headers      []Header `json:"headers,omitempty"`   // dynamic key/value list
+	AuthType     string   `json:"auth_type,omitempty"` // none | basic | bearer
+	BasicUser    string   `json:"basic_user,omitempty"`
+	BasicPass    string   `json:"basic_pass,omitempty"`
+	BearerToken  string   `json:"bearer_token,omitempty"`
+	IgnoreTLS    bool     `json:"ignore_tls,omitempty"`    // ignore TLS/SSL errors
+	MaxRedirects int      `json:"max_redirects,omitempty"` // 0 = no redirect, default 10 when omitted
+	// maxRedirectsSet distinguishes an explicit max_redirects:0 (no redirect)
+	// from an omitted field (default 10). It is set by UnmarshalJSON.
+	maxRedirectsSet     bool
+	CacheBuster         bool   `json:"cache_buster,omitempty"`          // append a random up_cachebuster parameter
+	AcceptedStatusCodes string `json:"accepted_status_codes,omitempty"` // "200-299,301"
 
 	// --- Keyword ----------------------------------------------------------
-	Keyword       string `json:"keyword,omitempty"`
-	InvertKeyword bool   `json:"invert_keyword,omitempty"`
-	CaseSensitive bool   `json:"case_sensitive,omitempty"`
+	Keyword       string               `json:"keyword,omitempty"`
+	InvertKeyword bool                 `json:"invert_keyword,omitempty"`
+	CaseSensitive bool                 `json:"case_sensitive,omitempty"`
+	HeaderRules   []ResponseHeaderRule `json:"header_rules,omitempty"`
 
 	// --- Lighthouse web performance ---------------------------------------
 	// LighthouseStrategy selects how PageSpeed Insights renders the page when
@@ -87,6 +119,46 @@ var HTTPEncodings = []string{"json", "form", "raw", "xml"}
 // DNSRecordTypes lists the record types supported by the DNS monitor.
 var DNSRecordTypes = []string{"A", "AAAA", "CNAME", "MX", "TXT", "NS", "SOA"}
 
+// UnmarshalJSON records whether max_redirects was explicitly present. A JSON
+// payload with "max_redirects": 0 asks for no redirect following, while an
+// omitted field keeps the historical default of 10 (applied by Normalize).
+func (c *MonitorConfig) UnmarshalJSON(data []byte) error {
+	type plain MonitorConfig
+	var decoded plain
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*c = MonitorConfig(decoded)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if raw, ok := fields["max_redirects"]; ok && len(raw) > 0 && string(raw) != "null" {
+		c.maxRedirectsSet = true
+	}
+	return nil
+}
+
+// MarshalJSON keeps an explicit max_redirects:0 in the stored JSON (omitempty
+// would drop it), so the setting survives a reload without being read back as
+// the omitted default of 10.
+func (c MonitorConfig) MarshalJSON() ([]byte, error) {
+	type plain MonitorConfig
+	encoded, err := json.Marshal(plain(c))
+	if err != nil {
+		return nil, err
+	}
+	if c.MaxRedirects != 0 || !c.maxRedirectsSet {
+		return encoded, nil
+	}
+	var object map[string]json.RawMessage
+	if err := json.Unmarshal(encoded, &object); err != nil {
+		return nil, err
+	}
+	object["max_redirects"] = json.RawMessage("0")
+	return json.Marshal(object)
+}
+
 // Normalize fills in the defaults of the optional fields so the checkers, the
 // notifier and the UI can rely on them.
 func (c *MonitorConfig) Normalize(monitorType MonitorType) {
@@ -110,7 +182,7 @@ func (c *MonitorConfig) Normalize(monitorType MonitorType) {
 		if c.AuthType == "" {
 			c.AuthType = "none"
 		}
-		if c.MaxRedirects == 0 {
+		if c.MaxRedirects == 0 && !c.maxRedirectsSet {
 			c.MaxRedirects = 10
 		}
 		if strings.TrimSpace(c.AcceptedStatusCodes) == "" {
@@ -118,6 +190,11 @@ func (c *MonitorConfig) Normalize(monitorType MonitorType) {
 		}
 		c.LighthouseStrategy = NormalizeLighthouseStrategy(c.LighthouseStrategy)
 		c.LighthouseInterval = NormalizeLighthouseInterval(c.LighthouseInterval)
+		if monitorType == MonitorTypeKeyword {
+			c.HeaderRules = normalizeResponseHeaderRules(c.HeaderRules)
+		} else {
+			c.HeaderRules = nil
+		}
 	case MonitorTypeDNS:
 		c.Hostname = strings.TrimSpace(c.Hostname)
 		c.RecordType = strings.ToUpper(strings.TrimSpace(c.RecordType))
@@ -159,20 +236,21 @@ func (c MonitorConfig) PruneToType(monitorType MonitorType) MonitorConfig {
 			URL: c.URL, Method: c.Method, Encoding: c.Encoding, Body: c.Body,
 			Headers: c.Headers, AuthType: c.AuthType, BasicUser: c.BasicUser,
 			BasicPass: c.BasicPass, BearerToken: c.BearerToken, IgnoreTLS: c.IgnoreTLS,
-			MaxRedirects: c.MaxRedirects, CacheBuster: c.CacheBuster,
-			AcceptedStatusCodes: c.AcceptedStatusCodes,
-			LighthouseStrategy:  c.LighthouseStrategy,
-			LighthouseInterval:  c.LighthouseInterval,
-			IPFamily:            c.IPFamily,
+			MaxRedirects: c.MaxRedirects, maxRedirectsSet: c.maxRedirectsSet,
+			CacheBuster: c.CacheBuster, AcceptedStatusCodes: c.AcceptedStatusCodes,
+			LighthouseStrategy: c.LighthouseStrategy,
+			LighthouseInterval: c.LighthouseInterval,
+			IPFamily:           c.IPFamily,
 		}
 	case MonitorTypeKeyword:
 		return MonitorConfig{
 			URL: c.URL, Method: c.Method, Encoding: c.Encoding, Body: c.Body,
 			Headers: c.Headers, AuthType: c.AuthType, BasicUser: c.BasicUser,
 			BasicPass: c.BasicPass, BearerToken: c.BearerToken, IgnoreTLS: c.IgnoreTLS,
-			MaxRedirects: c.MaxRedirects, CacheBuster: c.CacheBuster,
-			AcceptedStatusCodes: c.AcceptedStatusCodes,
-			Keyword:             c.Keyword, InvertKeyword: c.InvertKeyword, CaseSensitive: c.CaseSensitive,
+			MaxRedirects: c.MaxRedirects, maxRedirectsSet: c.maxRedirectsSet,
+			CacheBuster: c.CacheBuster, AcceptedStatusCodes: c.AcceptedStatusCodes,
+			Keyword: c.Keyword, InvertKeyword: c.InvertKeyword,
+			CaseSensitive: c.CaseSensitive, HeaderRules: c.HeaderRules,
 			LighthouseStrategy: c.LighthouseStrategy,
 			LighthouseInterval: c.LighthouseInterval,
 			IPFamily:           c.IPFamily,
@@ -215,6 +293,32 @@ func (c MonitorConfig) WithoutAuth() MonitorConfig {
 	c.BasicPass = ""
 	c.BearerToken = ""
 	return c
+}
+
+// normalizeResponseHeaderRules trims the rule fields and drops blank rows (the
+// editor leaves an empty row when the operator clicks "add"). An empty match mode
+// defaults to equals, the least surprising comparison for a typed value.
+func normalizeResponseHeaderRules(rules []ResponseHeaderRule) []ResponseHeaderRule {
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]ResponseHeaderRule, 0, len(rules))
+	for _, rule := range rules {
+		rule.Header = strings.TrimSpace(rule.Header)
+		if rule.Header == "" {
+			continue
+		}
+		rule.Match = strings.ToLower(strings.TrimSpace(rule.Match))
+		if rule.Match == "" {
+			rule.Match = ResponseHeaderEquals
+		}
+		rule.Value = strings.TrimSpace(rule.Value)
+		out = append(out, rule)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
 }
 
 // DefaultSSLPort is the port a ssl monitor dials when none is configured.

@@ -149,8 +149,8 @@ func monitorFromBulkRow(template *models.MonitorTemplate, row BulkRow, opts Bulk
 			if row.Keyword != "" {
 				config.Keyword = row.Keyword
 			}
-			if strings.TrimSpace(config.Keyword) == "" {
-				return nil, fmt.Errorf("a keyword monitor needs the keyword column")
+			if strings.TrimSpace(config.Keyword) == "" && len(config.HeaderRules) == 0 {
+				return nil, fmt.Errorf("a keyword monitor needs the keyword column or header rules")
 			}
 		}
 	case models.MonitorTypeWebSocket:

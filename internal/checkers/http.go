@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -45,22 +46,22 @@ func cacheBusterValue() string {
 // checkHTTP performs the HTTP(s) probe and returns the raw (not inverted)
 // result together with the response body, which the keyword checker reuses.
 func checkHTTP(ctx context.Context, monitor *models.Monitor, plan probePlan) Result {
-	result, _ := httpRequest(ctx, monitor, plan)
+	result, _, _ := httpRequest(ctx, monitor, plan)
 	return result
 }
 
 // httpRequest executes the request described by the monitor configuration.
-func httpRequest(ctx context.Context, monitor *models.Monitor, plan probePlan) (Result, string) {
+func httpRequest(ctx context.Context, monitor *models.Monitor, plan probePlan) (Result, string, http.Header) {
 	cfg := monitor.Config
 
 	ranges, err := models.ParseStatusRanges(cfg.AcceptedStatusCodes)
 	if err != nil {
-		return Result{Status: models.StatusDown, Message: err.Error()}, ""
+		return Result{Status: models.StatusDown, Message: err.Error()}, "", nil
 	}
 
 	body, contentType, err := encodeBody(cfg)
 	if err != nil {
-		return Result{Status: models.StatusDown, Message: err.Error()}, ""
+		return Result{Status: models.StatusDown, Message: err.Error()}, "", nil
 	}
 
 	// The URL is the untrusted value of the probe: it is matched against the
@@ -69,12 +70,12 @@ func httpRequest(ctx context.Context, monitor *models.Monitor, plan probePlan) (
 	// request cannot disagree about what is being fetched.
 	rawURL := strings.TrimSpace(cfg.URL)
 	if !probeURLPattern.MatchString(rawURL) {
-		return Result{Status: models.StatusDown, Message: invalidProbeURLMessage(rawURL, "http:// or https://")}, ""
+		return Result{Status: models.StatusDown, Message: invalidProbeURLMessage(rawURL, "http:// or https://")}, "", nil
 	}
 
 	req, err := http.NewRequestWithContext(ctx, cfg.Method, rawURL, body)
 	if err != nil {
-		return Result{Status: models.StatusDown, Message: "invalid request: " + err.Error()}, ""
+		return Result{Status: models.StatusDown, Message: "invalid request: " + err.Error()}, "", nil
 	}
 	// The cache buster is appended through url.Values so a query string the
 	// operator typed in the URL is preserved next to it.
@@ -139,9 +140,10 @@ func httpRequest(ctx context.Context, monitor *models.Monitor, plan probePlan) (
 		if monitor.CertWatch && monitor.Type.SupportsCertificate() {
 			result.Certificate = certificateFromError(err, time.Now().UTC())
 		}
-		return result, ""
+		return result, "", nil
 	}
 	defer func() { _ = resp.Body.Close() }()
+	headers := resp.Header.Clone()
 
 	var certificate *models.CertificateInfo
 	if monitor.CertWatch && monitor.Type.SupportsCertificate() {
@@ -158,7 +160,7 @@ func httpRequest(ctx context.Context, monitor *models.Monitor, plan probePlan) (
 			StatusCode:  resp.StatusCode,
 			Message:     fmt.Sprintf("%d %s (accepted: %s)", resp.StatusCode, http.StatusText(resp.StatusCode), cfg.AcceptedStatusCodes),
 			Certificate: certificate,
-		}, bodyText
+		}, bodyText, headers
 	}
 
 	return Result{
@@ -167,43 +169,167 @@ func httpRequest(ctx context.Context, monitor *models.Monitor, plan probePlan) (
 		StatusCode:  resp.StatusCode,
 		Message:     fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode)),
 		Certificate: certificate,
-	}, bodyText
+	}, bodyText, headers
 }
 
-// checkKeyword runs an HTTP probe and validates the presence of the keyword.
+// checkKeyword runs an HTTP probe and validates the configured assertions: the
+// optional body keyword and the response header rules. At least one of them is
+// required by the monitor validation (a header-only check is allowed, which is
+// what lets a 301/302 + Location monitor work with an empty body and HEAD).
 func checkKeyword(ctx context.Context, monitor *models.Monitor, plan probePlan) Result {
 	cfg := monitor.Config
-	result, body := httpRequest(ctx, monitor, plan)
+	result, body, headers := httpRequest(ctx, monitor, plan)
 
-	// A failed request can never match a keyword.
+	// A failed request can never match a keyword or a header assertion.
 	if result.Status != models.StatusUp {
 		return result
 	}
 
-	haystack := body
-	needle := cfg.Keyword
-	if !cfg.CaseSensitive {
-		haystack = strings.ToLower(haystack)
-		needle = strings.ToLower(needle)
-	}
-	found := strings.Contains(haystack, needle)
-
-	// Invert flips the expectation: the keyword must NOT be present.
-	if cfg.InvertKeyword {
-		found = !found
-	}
-
-	if !found {
-		mode := "keyword not found"
-		if cfg.InvertKeyword {
-			mode = "keyword found but invert is enabled"
+	problems := make([]string, 0, len(cfg.HeaderRules)+1)
+	keywordChecked := cfg.Keyword != ""
+	if keywordChecked {
+		haystack := body
+		needle := cfg.Keyword
+		if !cfg.CaseSensitive {
+			haystack = strings.ToLower(haystack)
+			needle = strings.ToLower(needle)
 		}
+		found := strings.Contains(haystack, needle)
+		if cfg.InvertKeyword {
+			found = !found
+		}
+		if !found {
+			if cfg.InvertKeyword {
+				problems = append(problems, fmt.Sprintf("keyword found but invert is enabled: %q", cfg.Keyword))
+			} else {
+				problems = append(problems, fmt.Sprintf("keyword not found: %q", cfg.Keyword))
+			}
+		}
+	}
+	problems = append(problems, matchResponseHeaderRules(cfg.URL, headers, cfg.HeaderRules)...)
+
+	if len(problems) > 0 {
 		result.Status = models.StatusDown
-		result.Message = fmt.Sprintf("%s: %q (%s)", mode, cfg.Keyword, result.Message)
+		result.Message = fmt.Sprintf("%s (%s)", strings.Join(problems, "; "), result.Message)
 		return result
 	}
-	result.Message = fmt.Sprintf("keyword %q matched (%s)", cfg.Keyword, result.Message)
+	switch {
+	case keywordChecked && len(cfg.HeaderRules) > 0:
+		result.Message = fmt.Sprintf("keyword %q and %d header rule(s) matched (%s)",
+			cfg.Keyword, len(cfg.HeaderRules), result.Message)
+	case keywordChecked:
+		result.Message = fmt.Sprintf("keyword %q matched (%s)", cfg.Keyword, result.Message)
+	default:
+		result.Message = fmt.Sprintf("%d header rule(s) matched (%s)", len(cfg.HeaderRules), result.Message)
+	}
 	return result
+}
+
+// matchResponseHeaderRules applies every response header rule (AND) and returns
+// one problem description per failed assertion.
+func matchResponseHeaderRules(requestURL string, headers http.Header, rules []models.ResponseHeaderRule) []string {
+	if len(rules) == 0 {
+		return nil
+	}
+	base, _ := url.Parse(strings.TrimSpace(requestURL))
+	problems := make([]string, 0)
+	for _, rule := range rules {
+		name := strings.TrimSpace(rule.Header)
+		values := headers.Values(name)
+		matched := false
+		switch rule.Match {
+		case models.ResponseHeaderPresent:
+			matched = len(values) > 0
+		case models.ResponseHeaderEquals:
+			for _, value := range values {
+				if value == rule.Value {
+					matched = true
+					break
+				}
+			}
+		case models.ResponseHeaderContains:
+			for _, value := range values {
+				if strings.Contains(value, rule.Value) {
+					matched = true
+					break
+				}
+			}
+		case models.ResponseHeaderRegex:
+			re, err := regexp.Compile(rule.Value)
+			if err != nil {
+				problems = append(problems, fmt.Sprintf("header %s has an invalid regular expression: %v", name, err))
+				continue
+			}
+			for _, value := range values {
+				if re.MatchString(value) {
+					matched = true
+					break
+				}
+			}
+		case models.ResponseHeaderURLHost:
+			for _, value := range values {
+				if headerValueMatchesURLHost(base, value, rule.Value) {
+					matched = true
+					break
+				}
+			}
+		default:
+			problems = append(problems, fmt.Sprintf("header %s has an unknown match mode %q", name, rule.Match))
+			continue
+		}
+		if rule.Invert {
+			matched = !matched
+		}
+		if matched {
+			continue
+		}
+		switch {
+		case rule.Invert:
+			problems = append(problems, fmt.Sprintf("header %s %s %q matched but invert is enabled",
+				name, rule.Match, rule.Value))
+		case rule.Match == models.ResponseHeaderPresent:
+			problems = append(problems, fmt.Sprintf("header %s is missing", name))
+		default:
+			problems = append(problems, fmt.Sprintf("header %s does not match %s %q",
+				name, rule.Match, rule.Value))
+		}
+	}
+	return problems
+}
+
+// headerValueMatchesURLHost resolves a Location-style header value (absolute,
+// protocol-relative or relative to the request URL) and compares its hostname
+// with the expected host. It avoids substring matching, so evil-example.com
+// never satisfies example.com.
+func headerValueMatchesURLHost(base *url.URL, raw, expected string) bool {
+	reference, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil {
+		return false
+	}
+	resolved := reference
+	if base != nil {
+		resolved = base.ResolveReference(reference)
+	}
+	if resolved.Hostname() == "" {
+		return false
+	}
+	want := strings.TrimSpace(expected)
+	if want == "" {
+		return false
+	}
+	if strings.Contains(want, "://") {
+		parsed, err := url.Parse(want)
+		if err != nil {
+			return false
+		}
+		want = parsed.Host
+	}
+	if host, _, err := net.SplitHostPort(want); err == nil {
+		want = host
+	} else if strings.HasPrefix(want, "[") && strings.HasSuffix(want, "]") {
+		want = strings.Trim(want, "[]")
+	}
+	return strings.EqualFold(resolved.Hostname(), want)
 }
 
 // encodeBody renders the request body according to the configured encoding.

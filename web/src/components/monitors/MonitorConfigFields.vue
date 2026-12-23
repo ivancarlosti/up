@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Plus, Trash2 } from '@lucide/vue'
 import Button from '@/components/ui/Button.vue'
@@ -8,7 +8,7 @@ import Label from '@/components/ui/Label.vue'
 import Select from '@/components/ui/Select.vue'
 import Switch from '@/components/ui/Switch.vue'
 import Textarea from '@/components/ui/Textarea.vue'
-import type { Header, MonitorConfig, MonitorType } from '@/lib/types'
+import type { Header, MonitorConfig, MonitorType, ResponseHeaderRule } from '@/lib/types'
 
 /**
  * MonitorConfigFields renders the probe options of a monitor type. It is shared
@@ -34,7 +34,15 @@ const { t } = useI18n()
 const type = computed(() => props.type)
 const config = computed(() => props.config)
 
-const methodOptions = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((value) => ({ value, label: value }))
+const allMethodOptions = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((value) => ({ value, label: value }))
+const methodOptions = computed(() => {
+  // HEAD has no response body: it is only allowed on a keyword monitor when the
+  // body keyword is absent (header/status-only check).
+  if (type.value === 'keyword' && (config.value.keyword ?? '').trim() !== '') {
+    return allMethodOptions.filter((option) => option.value !== 'HEAD')
+  }
+  return allMethodOptions
+})
 const encodingOptions = ['json', 'form', 'xml', 'raw'].map((value) => ({ value, label: value }))
 const recordTypeOptions = ['A', 'AAAA', 'CNAME', 'MX', 'TXT', 'NS', 'SOA'].map((value) => ({ value, label: value }))
 const authOptions = computed(() => [
@@ -64,6 +72,38 @@ function addHeader(): void {
 function removeHeader(index: number): void {
   config.value.headers?.splice(index, 1)
 }
+
+const headerRuleMatchOptions = computed(() => [
+  { value: 'present', label: t('monitor.headerRulePresent') },
+  { value: 'equals', label: t('monitor.headerRuleEquals') },
+  { value: 'contains', label: t('monitor.headerRuleContains') },
+  { value: 'regex', label: t('monitor.headerRuleRegex') },
+  { value: 'url_host', label: t('monitor.headerRuleURLHost') },
+])
+
+const hasHeaderRules = computed(() =>
+  (config.value.header_rules ?? []).some((rule) => (rule.header ?? '').trim() !== ''),
+)
+
+function addHeaderRule(): void {
+  if (!config.value.header_rules) config.value.header_rules = []
+  config.value.header_rules.push({ header: '', match: 'equals', value: '', invert: false } as ResponseHeaderRule)
+}
+
+function removeHeaderRule(index: number): void {
+  config.value.header_rules?.splice(index, 1)
+}
+
+// If the operator types a body keyword while HEAD is selected, switch to GET:
+// HEAD has no body to search and the backend refuses that combination.
+watch(
+  () => [type.value, config.value.keyword] as const,
+  () => {
+    if (type.value === 'keyword' && (config.value.keyword ?? '').trim() !== '' && config.value.method === 'HEAD') {
+      config.value.method = 'GET'
+    }
+  },
+)
 </script>
 
 <template>
@@ -124,12 +164,64 @@ function removeHeader(index: number): void {
     </div>
 
     <div v-if="type === 'keyword'" class="grid gap-1 sm:col-span-2">
-      <Label for="monitor-keyword" required>{{ t('monitor.keyword') }}</Label>
+      <Label
+        for="monitor-keyword"
+        :required="!hasHeaderRules"
+        :help="hasHeaderRules ? t('monitor.keywordOptionalHelp') : ''"
+      >
+        {{ t('monitor.keyword') }}
+      </Label>
       <Input id="monitor-keyword" v-model="config.keyword" :placeholder="t('monitor.keywordPlaceholder')" />
     </div>
     <div v-if="type === 'keyword'" class="flex flex-wrap items-center gap-4 sm:col-span-2">
       <Switch v-model="config.invert_keyword as boolean">{{ t('monitor.invertKeyword') }}</Switch>
       <Switch v-model="config.case_sensitive as boolean">{{ t('monitor.caseSensitive') }}</Switch>
+    </div>
+
+    <div v-if="type === 'keyword'" class="grid gap-2 sm:col-span-2">
+      <div class="flex items-center justify-between gap-2">
+        <Label :help="t('monitor.headerRulesHelp')">{{ t('monitor.headerRules') }}</Label>
+        <Button variant="outline" size="sm" @click="addHeaderRule">
+          <Plus class="h-3.5 w-3.5" aria-hidden="true" />
+          {{ t('monitor.addHeaderRule') }}
+        </Button>
+      </div>
+      <div
+        v-for="(rule, index) in config.header_rules ?? []"
+        :key="index"
+        class="grid items-start gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,1.4fr)_auto]"
+      >
+        <div class="grid gap-1">
+          <Label :for="`monitor-header-rule-name-${index}`">{{ t('monitor.headerRuleName') }}</Label>
+          <Input :id="`monitor-header-rule-name-${index}`" v-model="rule.header" placeholder="Location" />
+        </div>
+        <div class="grid gap-1">
+          <Label :for="`monitor-header-rule-match-${index}`">{{ t('monitor.headerRuleMatch') }}</Label>
+          <Select
+            :id="`monitor-header-rule-match-${index}`"
+            v-model="rule.match"
+            :options="headerRuleMatchOptions"
+          />
+        </div>
+        <div class="grid gap-1">
+          <Label :for="`monitor-header-rule-value-${index}`">{{ t('monitor.headerRuleValue') }}</Label>
+          <Input
+            :id="`monitor-header-rule-value-${index}`"
+            v-model="rule.value"
+            :disabled="rule.match === 'present'"
+            placeholder="target.example.com"
+          />
+        </div>
+        <div class="flex items-end gap-2">
+          <div class="grid gap-1">
+            <Label>{{ t('monitor.headerRuleInvert') }}</Label>
+            <Switch v-model="rule.invert as boolean" />
+          </div>
+          <Button variant="ghost" size="icon" :aria-label="t('common.delete')" @click="removeHeaderRule(index)">
+            <Trash2 class="h-3.5 w-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      </div>
     </div>
 
     <div class="flex flex-wrap items-center gap-4 sm:col-span-2">

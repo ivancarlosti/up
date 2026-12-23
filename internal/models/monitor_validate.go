@@ -2,6 +2,7 @@ package models
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 )
 
@@ -46,8 +47,18 @@ func (c *MonitorConfig) Validate(monitorType MonitorType) string {
 		if c.LighthouseInterval != "" && !ValidLighthouseInterval(strings.ToLower(strings.TrimSpace(c.LighthouseInterval))) {
 			return fmt.Sprintf("config.lighthouse_interval must be one of %s", strings.Join(LighthouseIntervals, ", "))
 		}
-		if monitorType == MonitorTypeKeyword && strings.TrimSpace(c.Keyword) == "" {
-			return "config.keyword is required for Keyword monitors"
+		if monitorType == MonitorTypeKeyword {
+			keywordSet := strings.TrimSpace(c.Keyword) != ""
+			hasHeaderRules := len(c.HeaderRules) > 0
+			if !keywordSet && !hasHeaderRules {
+				return "config.keyword or at least one config.header_rules entry is required for Keyword monitors"
+			}
+			if c.Method == "HEAD" && keywordSet {
+				return "config.method cannot be HEAD while config.keyword requires a response body"
+			}
+			if problem := validateResponseHeaderRules(c.HeaderRules); problem != "" {
+				return problem
+			}
 		}
 	case MonitorTypeTCP:
 		if c.Host == "" {
@@ -85,6 +96,28 @@ func (c *MonitorConfig) Validate(monitorType MonitorType) string {
 		}
 	default:
 		return fmt.Sprintf("unknown monitor type %q", monitorType)
+	}
+	return ""
+}
+
+// validateResponseHeaderRules checks the assertions of a keyword monitor.
+func validateResponseHeaderRules(rules []ResponseHeaderRule) string {
+	for i, rule := range rules {
+		if strings.TrimSpace(rule.Header) == "" {
+			return fmt.Sprintf("config.header_rules[%d].header is required", i)
+		}
+		if !containsString(ResponseHeaderMatches, rule.Match) {
+			return fmt.Sprintf("config.header_rules[%d].match must be one of %s",
+				i, strings.Join(ResponseHeaderMatches, ", "))
+		}
+		if rule.Match != ResponseHeaderPresent && strings.TrimSpace(rule.Value) == "" {
+			return fmt.Sprintf("config.header_rules[%d].value is required for %s", i, rule.Match)
+		}
+		if rule.Match == ResponseHeaderRegex {
+			if _, err := regexp.Compile(rule.Value); err != nil {
+				return fmt.Sprintf("config.header_rules[%d].value is not a valid regular expression: %v", i, err)
+			}
+		}
 	}
 	return ""
 }

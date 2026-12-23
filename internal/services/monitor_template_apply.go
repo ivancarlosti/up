@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strconv"
 	"strings"
 
@@ -190,6 +191,9 @@ func configChanges(monitor *models.Monitor, template *models.MonitorTemplate) []
 	addChange(&changes, "config.lighthouse_interval", from.LighthouseInterval, to.LighthouseInterval)
 	if len(from.Headers) != len(to.Headers) {
 		addChange(&changes, "config.headers", strconv.Itoa(len(from.Headers)), strconv.Itoa(len(to.Headers)))
+	}
+	if !reflect.DeepEqual(from.HeaderRules, to.HeaderRules) {
+		addChange(&changes, "config.header_rules", strconv.Itoa(len(from.HeaderRules)), strconv.Itoa(len(to.HeaderRules)))
 	}
 	return changes
 }

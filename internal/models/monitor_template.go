@@ -329,6 +329,18 @@ func (t *MonitorTemplate) Validate() string {
 	if t.Defaults.LighthouseEnabled && !t.Type.SupportsLighthouse() {
 		return "lighthouse_enabled is only available for http and keyword monitors"
 	}
+	if t.Type == MonitorTypeKeyword {
+		keywordSet := strings.TrimSpace(t.Config.Keyword) != ""
+		if !keywordSet && len(t.Config.HeaderRules) == 0 {
+			return "config.keyword or at least one config.header_rules entry is required for Keyword monitors"
+		}
+		if t.Config.Method == "HEAD" && keywordSet {
+			return "config.method cannot be HEAD while config.keyword requires a response body"
+		}
+		if problem := validateResponseHeaderRules(t.Config.HeaderRules); problem != "" {
+			return problem
+		}
+	}
 	return ""
 }
 

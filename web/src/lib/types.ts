@@ -32,6 +32,16 @@ export interface Header {
   value: string
 }
 
+export type ResponseHeaderMatch = 'present' | 'equals' | 'contains' | 'regex' | 'url_host'
+
+/** One assertion on a response header of a keyword monitor. */
+export interface ResponseHeaderRule {
+  header: string
+  match: ResponseHeaderMatch
+  value?: string
+  invert?: boolean
+}
+
 export interface MonitorConfig {
   url?: string
   method?: string
@@ -51,6 +61,7 @@ export interface MonitorConfig {
   keyword?: string
   invert_keyword?: boolean
   case_sensitive?: boolean
+  header_rules?: ResponseHeaderRule[]
   host?: string
   port?: number
   send?: string

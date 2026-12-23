@@ -51,7 +51,7 @@ function emptyForm(): MonitorPayload {
     run_on_nodes: '',
     node_id: '',
     tags: '',
-    config: { method: 'GET', encoding: 'json', auth_type: 'none', accepted_status_codes: '200-299', max_redirects: 10, record_type: 'A', resolver_server: '1.1.1.1', ip_family: 'auto', headers: [] },
+    config: { method: 'GET', encoding: 'json', auth_type: 'none', accepted_status_codes: '200-299', max_redirects: 10, record_type: 'A', resolver_server: '1.1.1.1', ip_family: 'auto', headers: [], header_rules: [] },
     notification_ids: [],
     // The single group of the monitor (0 = no group).
     group_id: 0,

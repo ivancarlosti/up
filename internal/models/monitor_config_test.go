@@ -16,7 +16,8 @@ func TestMonitorConfigPruneToType(t *testing.T) {
 		Headers: []Header{{Key: "X", Value: "1"}}, AuthType: "bearer", BearerToken: "secret",
 		IgnoreTLS: true, MaxRedirects: 3, CacheBuster: true, AcceptedStatusCodes: "200",
 		Keyword: "ok", InvertKeyword: true, CaseSensitive: true,
-		Host: "db.internal", Port: 5432, Send: "PING", Expect: "PONG",
+		HeaderRules: []ResponseHeaderRule{{Header: "Location", Match: ResponseHeaderURLHost, Value: "target.example.com"}},
+		Host:        "db.internal", Port: 5432, Send: "PING", Expect: "PONG",
 		Hostname: "example.com", ResolverServer: "8.8.8.8", RecordType: "AAAA",
 		ExpectedValue: "93.184", InvertCheck: true,
 		ServerName: "shop.example.com",
@@ -44,13 +45,16 @@ func TestMonitorConfigPruneToType(t *testing.T) {
 	if http.URL != "https://example.com" || http.Method != "POST" || !http.IgnoreTLS || http.AcceptedStatusCodes != "200" {
 		t.Fatalf("http config = %+v", http)
 	}
-	if http.Keyword != "" || http.Host != "" || http.Hostname != "" || http.ServerName != "" {
+	if http.Keyword != "" || len(http.HeaderRules) != 0 || http.Host != "" || http.Hostname != "" || http.ServerName != "" {
 		t.Fatalf("the options of the other types must be dropped: %+v", http)
 	}
 
 	keyword := full.PruneToType(MonitorTypeKeyword)
 	if keyword.URL != "https://example.com" || keyword.Keyword != "ok" || !keyword.InvertKeyword || !keyword.CaseSensitive {
 		t.Fatalf("keyword config = %+v", keyword)
+	}
+	if len(keyword.HeaderRules) != 1 || keyword.HeaderRules[0].Header != "Location" {
+		t.Fatalf("keyword prune must keep header rules: %+v", keyword.HeaderRules)
 	}
 	if keyword.Host != "" || keyword.Hostname != "" {
 		t.Fatalf("the options of the other types must be dropped: %+v", keyword)

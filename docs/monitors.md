@@ -86,24 +86,31 @@ monitor instead of being a side effect of the resolver.
 | Field | Values | Notes |
 |---|---|---|
 | `url` | absolute http(s) URL | required |
-| `method` | GET POST PUT PATCH DELETE HEAD OPTIONS | default GET |
+| `method` | GET POST PUT PATCH DELETE HEAD OPTIONS | default GET; `HEAD` is only valid on a keyword monitor when no body `keyword` is set (header-only check) |
 | `encoding` | json, form, xml, raw | `Content-Type`: `application/json`, `application/x-www-form-urlencoded`, `application/xml`, `text/plain` |
 | `body` | string | sent verbatim (for `form` it is URL-encoded) |
 | `headers[]` | list of `{key,value}` | dynamic key/value editor in the UI |
 | `auth_type` | none, basic, bearer | basic uses `basic_user`/`basic_pass`, bearer uses `bearer_token` |
 | `ignore_tls` | bool | skips certificate verification |
-| `max_redirects` | 0..20 | 0 = no redirect accepted, default 10 |
+| `max_redirects` | 0..20 | 0 = do not follow redirects (inspect the 3xx response), default 10 when omitted |
 | `cache_buster` | bool | appends a fresh `up_cachebuster=<random>` to every request |
 | `accepted_status_codes` | ranges | `200-299` (default), `200-299,301,404` |
-| `keyword` | string | **keyword type only**, required |
+| `keyword` | string | **keyword type only**; required unless `header_rules` has at least one rule |
 | `invert_keyword` | bool | the keyword must be **absent** |
 | `case_sensitive` | bool | default insensitive |
+| `header_rules[]` | list of response header assertions | **keyword type only**: `{header, match, value, invert}`; `match` is `present`, `equals`, `contains`, `regex` or `url_host`; all rules are ANDed |
 
 Behaviour:
 
 - A response whose status is outside `accepted_status_codes` is **down** and the
   message shows the code, the reason phrase and the accepted list.
-- Keyword matching runs over the first 512 KiB of the body.
+- Keyword matching runs over the first 512 KiB of the body. When `header_rules`
+  is configured, the body `keyword` is optional; at least one assertion (keyword
+  or header rule) is required. `HEAD` is accepted only when there is no body
+  keyword. `url_host` resolves the header value as a URL relative to the monitor
+  URL and compares only the hostname (case-insensitive), so `evil-example.com`
+  cannot satisfy `example.com`. With `max_redirects=0`, the headers checked are
+  the ones of the 3xx response itself.
 - Network errors are normalised into a short message (`connection refused`,
   `timeout exceeded`, `DNS resolution failed`, `TLS certificate error`).
 - `upside_down=true` inverts the final status (a keyword that must NOT appear).
@@ -195,6 +202,24 @@ Keyword example:
     "keyword": "Sign in",
     "invert_keyword": false,
     "case_sensitive": false
+  }
+}
+```
+
+Redirect + `Location` header example (no body keyword needed):
+
+```json
+{
+  "name": "Legacy redirect",
+  "type": "keyword",
+  "config": {
+    "url": "https://example.com/old",
+    "method": "HEAD",
+    "accepted_status_codes": "301,302",
+    "max_redirects": 0,
+    "header_rules": [
+      { "header": "Location", "match": "url_host", "value": "target.example.com" }
+    ]
   }
 }
 ```

@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -35,6 +36,36 @@ type analyzePayload struct {
 	// Checks lists the probes to run. Omitted means "uptime, plus certificate
 	// when the type can read one".
 	Checks []string `json:"checks"`
+}
+
+// UnmarshalJSON decodes the flat monitor configuration and the analysis-only
+// options from the same body. Without this explicit method the UnmarshalJSON of
+// the embedded MonitorConfig would be promoted to analyzePayload and swallow
+// the outer fields (type, checks, ...).
+func (p *analyzePayload) UnmarshalJSON(data []byte) error {
+	var options struct {
+		Type                   models.MonitorType `json:"type"`
+		TimeoutSeconds         int                `json:"timeout_seconds"`
+		Retries                int                `json:"retries"`
+		RetriesIntervalSeconds int                `json:"retries_interval_seconds"`
+		UpsideDown             bool               `json:"upside_down"`
+		Checks                 []string           `json:"checks"`
+	}
+	if err := json.Unmarshal(data, &options); err != nil {
+		return err
+	}
+	var config models.MonitorConfig
+	if err := json.Unmarshal(data, &config); err != nil {
+		return err
+	}
+	p.MonitorConfig = config
+	p.Type = options.Type
+	p.TimeoutSeconds = options.TimeoutSeconds
+	p.Retries = options.Retries
+	p.RetriesIntervalSeconds = options.RetriesIntervalSeconds
+	p.UpsideDown = options.UpsideDown
+	p.Checks = options.Checks
+	return nil
 }
 
 // apiAnalyze runs the requested probes against the target of the body and

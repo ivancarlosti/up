@@ -73,6 +73,7 @@ export const CONFIG_FIELDS: Record<MonitorType, readonly (keyof MonitorConfig)[]
     'keyword',
     'invert_keyword',
     'case_sensitive',
+    'header_rules',
     'ip_family',
     'lighthouse_strategy',
     'lighthouse_interval',
