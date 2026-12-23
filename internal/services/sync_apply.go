@@ -28,8 +28,9 @@ func (s *SyncService) ApplyBatch(ctx context.Context, peerNodeID string, changes
 	// The apply must not publish. Without this the two nodes would publish each
 	// other's changes back and forth forever.
 	applying := WithApply(ctx)
+	applyCtx, purgeQueue := withSyncPurgeQueue(applying)
 
-	err := s.db.WithContext(applying).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(applyCtx).Transaction(func(tx *gorm.DB) error {
 		// The cursor is advanced first, and the order inside the transaction is load
 		// bearing. `sync_peers` is the one row a peer's transaction and this node's ping
 		// loop and manifest pass write concurrently, while everything the apply itself
@@ -44,10 +45,10 @@ func (s *SyncService) ApplyBatch(ctx context.Context, peerNodeID string, changes
 		// The cursor is the id of the last change of the batch, applied or not: the
 		// ones that were skipped were skipped for good (they are older than what
 		// this node already has), so re-pulling them would never help.
-		if err := s.advanceCursor(applying, tx, peerNodeID, int64(changes[len(changes)-1].ID)); err != nil {
+		if err := s.advanceCursor(applyCtx, tx, peerNodeID, int64(changes[len(changes)-1].ID)); err != nil {
 			return err
 		}
-		applied, skipped, err := s.applyChanges(applying, tx, changes)
+		applied, skipped, err := s.applyChanges(applyCtx, tx, changes)
 		if err != nil {
 			return err
 		}
@@ -56,6 +57,9 @@ func (s *SyncService) ApplyBatch(ctx context.Context, peerNodeID string, changes
 		return nil
 	})
 	if err == nil {
+		// The transaction committed: launch the history purges it queued. A rolled
+		// back attempt leaves the entities alive, so their samples stay untouched.
+		s.runDeferredPurges(ctx, purgeQueue)
 		return nil
 	}
 
@@ -79,13 +83,15 @@ func (s *SyncService) ApplyBatch(ctx context.Context, peerNodeID string, changes
 // it with a snapshot.
 func (s *SyncService) applyOneByOne(ctx context.Context, peerNodeID string, changes []models.SyncChangePayload) error {
 	for _, change := range changes {
-		err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			if _, _, err := s.applyChanges(ctx, tx, []models.SyncChangePayload{change}); err != nil {
+		changeCtx, purgeQueue := withSyncPurgeQueue(ctx)
+		err := s.db.WithContext(changeCtx).Transaction(func(tx *gorm.DB) error {
+			if _, _, err := s.applyChanges(changeCtx, tx, []models.SyncChangePayload{change}); err != nil {
 				return err
 			}
-			return s.advanceCursor(ctx, tx, peerNodeID, int64(change.ID))
+			return s.advanceCursor(changeCtx, tx, peerNodeID, int64(change.ID))
 		})
 		if err == nil {
+			s.runDeferredPurges(ctx, purgeQueue)
 			continue
 		}
 
@@ -372,9 +378,13 @@ func (s *SyncService) applyMonitor(ctx context.Context, tx *gorm.DB, change mode
 
 	if decision == models.ApplyDelete {
 		if current != nil && current.LocalID != 0 {
-			if err := deleteMonitorCascade(tx, current.LocalID); err != nil {
+			// Same two phases as the local delete: the monitor and its bounded rows
+			// leave in the transaction (with the cursor and the tombstone), and the
+			// heartbeat history is purged in chunks after the commit.
+			if err := deleteMonitorRow(tx, current.LocalID); err != nil {
 				return decision, err
 			}
+			queueMonitorHistoryPurge(ctx, current.LocalID)
 		}
 		// A delete for a row this node never had still records the tombstone, so a
 		// late upsert cannot create it afterwards.

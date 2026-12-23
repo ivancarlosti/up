@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"gorm.io/gorm"
@@ -487,25 +488,31 @@ const monitorHistoryPurgeTimeout = 15 * time.Minute
 // logger, the trace) and drops the cancellation, and the timeout is the only bound
 // left.
 func (s *MonitorService) purgeMonitorHistory(ctx context.Context, id uint) {
+	purgeMonitorHistoryRows(ctx, s.db, s.log, id)
+}
+
+// purgeMonitorHistoryRows is the shared chunked purge used by the local delete and
+// by the peer-applied delete (see sync_purge.go).
+func purgeMonitorHistoryRows(ctx context.Context, db *gorm.DB, log *slog.Logger, id uint) {
 	purgeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), monitorHistoryPurgeTimeout)
 	defer cancel()
 
 	began := time.Now()
 	deleted := int64(0)
 	for _, model := range monitorHistoryModels {
-		count, err := deleteInChunks(purgeCtx, s.db, model, monitorHistoryChunk, "monitor_id = ?", id)
+		count, err := deleteInChunks(purgeCtx, db, model, monitorHistoryChunk, "monitor_id = ?", id)
 		deleted += count
 		if err != nil {
 			// Not a failed deletion: the monitor is already gone from every listing.
 			// The rows that are left belong to a monitor id nobody references, and the
 			// orphan reaper collects them at the next maintenance pass, without waiting
 			// for the retention cut-off.
-			s.log.Warn("could not finish deleting the history of a deleted monitor: the orphan reaper will collect it",
+			log.Warn("could not finish deleting the history of a deleted monitor: the orphan reaper will collect it",
 				"monitor_id", id, "deleted", deleted, "error", err)
 			return
 		}
 	}
-	s.log.Info("monitor history deleted",
+	log.Info("monitor history deleted",
 		"id", id, "rows", deleted, "took_ms", time.Since(began).Milliseconds())
 }
 
@@ -518,26 +525,6 @@ func deleteMonitorRow(tx *gorm.DB, id uint) error {
 		}
 	}
 	return tx.Delete(&models.Monitor{}, id).Error
-}
-
-// deleteMonitorCascade removes everything that belongs to a monitor, history
-// included, inside the caller's transaction.
-//
-// It is used by the synchronisation apply path, and only by it: the apply cannot
-// call the service instead (the service opens its own transaction on a different
-// connection, which would break the atomicity between the applied change and the
-// cursor that records it), and it must not defer the history either, because the
-// cursor advances in the same transaction. A delete pulled from a peer therefore
-// still pays for the history of that monitor in one statement - the difference is
-// that it happens once per peer deletion instead of once per operator click, and
-// that no HTTP client is waiting for it.
-func deleteMonitorCascade(tx *gorm.DB, id uint) error {
-	for _, model := range monitorHistoryModels {
-		if err := tx.Where("monitor_id = ?", id).Delete(model).Error; err != nil {
-			return err
-		}
-	}
-	return deleteMonitorRow(tx, id)
 }
 
 // applyLighthouse starts (or clears) the web performance side of a monitor

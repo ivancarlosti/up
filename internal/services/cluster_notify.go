@@ -109,28 +109,36 @@ func (s *ClusterService) EvaluateAndNotify(ctx context.Context, monitorID uint) 
 	// stateUpdateColumns).
 	dispatched := false
 	if notify && s.notifications != nil {
-		event := normalizeEvent(status)
-		allowed, claimErr := s.claimNotification(ctx, monitor.ID, event)
-		if claimErr != nil {
-			s.log.Error("could not claim the notification", "monitor_id", monitor.ID, "error", claimErr)
-		} else if allowed {
-			logs := s.notifications.Dispatch(ctx, &monitor, event, status, detail, latency, nodeID)
-			s.log.Info("notification event processed",
-				"monitor_id", monitor.ID, "monitor", monitor.Name,
-				"from", previous, "to", status, "channels", len(logs))
-			// The clock only advances when a channel was actually attempted. With no
-			// link, with an inactive channel or with an event the links opted out of,
-			// Dispatch returns nothing, and marking the incident as reported would keep
-			// it silent for the whole outage: the operator who links a channel while the
-			// monitor is down must get the alert on the next check, not never.
-			dispatched = len(logs) > 0
-			if dispatched {
-				state.Notified = status
-				state.NotifiedAt = &now
-			} else {
-				s.log.Warn("no notification channel accepted the event",
+		event, notifiable := notifiableEvent(status)
+		if !notifiable {
+			// pending / unknown / maintenance: the monitor has no verdict to alert
+			// about. The transition is still saved below (and observed by the status
+			// pages), but it must not page as a synthetic DOWN or UP.
+			s.log.Debug("status transition is not notifiable",
+				"monitor_id", monitor.ID, "from", previous, "to", status)
+		} else {
+			allowed, claimErr := s.claimNotification(ctx, monitor.ID, event)
+			if claimErr != nil {
+				s.log.Error("could not claim the notification", "monitor_id", monitor.ID, "error", claimErr)
+			} else if allowed {
+				logs := s.notifications.Dispatch(ctx, &monitor, event, status, detail, latency, nodeID)
+				s.log.Info("notification event processed",
 					"monitor_id", monitor.ID, "monitor", monitor.Name,
-					"from", previous, "to", status, "event", event)
+					"from", previous, "to", status, "channels", len(logs))
+				// The clock only advances when a channel was actually attempted. With no
+				// link, with an inactive channel or with an event the links opted out of,
+				// Dispatch returns nothing, and marking the incident as reported would keep
+				// it silent for the whole outage: the operator who links a channel while the
+				// monitor is down must get the alert on the next check, not never.
+				dispatched = len(logs) > 0
+				if dispatched {
+					state.Notified = status
+					state.NotifiedAt = &now
+				} else {
+					s.log.Warn("no notification channel accepted the event",
+						"monitor_id", monitor.ID, "monitor", monitor.Name,
+						"from", previous, "to", status, "event", event)
+				}
 			}
 		}
 	}

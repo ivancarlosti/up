@@ -76,6 +76,10 @@ type Message struct {
 	// every other caller leaves both empty and keeps the default rendering.
 	TextBody string
 	HTMLBody string
+	// poolItems holds the individual alerts merged into a pooled SMTP mail. It
+	// is unexported so the JSON wire payload of a regular Message stays exactly
+	// the same; only NewPoolMessage fills it.
+	poolItems []Message
 	// The hardware monitoring fields. They are empty for every monitor event, and
 	// they are what makes the bodies say "System" instead of "Monitor".
 	//
@@ -144,6 +148,55 @@ func NewMessage(event models.NotificationEvent, monitor *models.Monitor, status 
 		}
 	}
 	return message
+}
+
+// NewPoolMessage merges several alerts into the single message an SMTP pool
+// delivers once its window closes. A single queued alert keeps its original
+// message byte for byte, so an SMTP channel whose failures do not overlap still
+// produces the same subject and body it always did.
+func NewPoolMessage(items []Message, instanceURL string) Message {
+	if len(items) == 1 {
+		return items[0]
+	}
+	title := "[0 alerts]"
+	if len(items) > 0 {
+		names := make([]string, 0, len(items))
+		seen := map[string]bool{}
+		for _, item := range items {
+			name := strings.TrimSpace(item.Subject())
+			if name == "" {
+				name = "monitor"
+			}
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			names = append(names, name)
+		}
+		shown := names
+		if len(shown) > 3 {
+			shown = append(append([]string{}, shown[:3]...), fmt.Sprintf("+%d more", len(names)-3))
+		}
+		title = fmt.Sprintf("[%d alerts] %s", len(items), strings.Join(shown, ", "))
+	}
+	return Message{
+		Event:       "pool",
+		Status:      "down",
+		Title:       title,
+		Timestamp:   time.Now().UTC(),
+		InstanceURL: instanceURL,
+		poolItems:   append([]Message(nil), items...),
+	}
+}
+
+// PooledItems returns the alerts merged into this message, or nil for a normal
+// one-alert message. It is used by the tests and by callers that need to inspect
+// a pooled delivery before it is rendered.
+func (m Message) PooledItems() []Message {
+	if len(m.poolItems) == 0 {
+		return nil
+	}
+	return append([]Message(nil), m.poolItems...)
 }
 
 // MessageOption decorates a Message at construction. It is how an event specific

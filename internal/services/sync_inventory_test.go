@@ -182,7 +182,6 @@ func TestEverySyncedWritePublishes(t *testing.T) {
 		"deleteGroupCascade":               "shared cascade; the caller publishes the tombstones",
 		"deleteStatusPageSelection":        "shared cascade; the caller publishes the tombstone",
 		"deleteStatusPageSubscriptionData": "shared cascade; the caller publishes the tombstones",
-		"deleteMonitorCascade":             "shared cascade; the caller publishes the tombstones",
 		"deleteMonitorRow":                 "first phase of the cascade; the caller publishes the tombstones",
 		"removeRelation":                   "apply path (no echo)",
 		"linkRelation":                     "apply path (no echo)",
@@ -221,6 +220,7 @@ func TestEverySyncedWritePublishes(t *testing.T) {
 		"clearLatch": "writes the local latch, which never travels",
 		// The apply path of the two tables (no echo, like every write* above).
 		"writeSystemAlerts": "apply path (no echo)",
+		"deleteSystemRow":   "first phase of the cascade; the caller publishes the tombstones",
 	}
 
 	checked := 0

@@ -168,6 +168,10 @@ func MigrationModels() []any {
 		&models.Notification{},
 		&models.NotificationLog{},
 		&models.NotificationLock{},
+		// The SMTP notification pool: alerts held for a channel's window and
+		// delivered together in one e-mail.
+		&models.NotificationPoolBatch{},
+		&models.NotificationPoolItem{},
 		// Hardware monitoring (docs/hardware-monitoring.md): the machines the
 		// Beszel agents report, who owns the connection to each one, and the
 		// samples the charts read.

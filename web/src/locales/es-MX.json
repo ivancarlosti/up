@@ -589,6 +589,8 @@
     "smtpHtml": "Enviar como HTML",
     "smtpSkipTLS": "Ignorar errores de certificado",
     "subjectPrefix": "Prefijo del asunto",
+    "smtpPool": "Ventana del pool de alertas (segundos)",
+    "smtpPoolHelp": "0 envía cada alerta de inmediato. Un valor positivo retiene las alertas de este canal SMTP durante esos segundos y envía las alertas de la misma ventana juntas en un solo correo a los mismos destinatarios.",
     "webhookUrl": "URL del webhook",
     "webhookMethod": "Método",
     "webhookContentType": "Content-Type",

@@ -53,6 +53,9 @@ type Scheduler struct {
 	// subscriptionRunMu keeps two delivery passes from overlapping: a pass can
 	// outlast the 30 second tick when the SMTP server is slow.
 	subscriptionRunMu sync.Mutex
+	// poolRunMu keeps two SMTP pool flushes from overlapping when the SMTP
+	// server outlasts the short pool tick.
+	poolRunMu sync.Mutex
 	// sync drives the federated pull loop (nil unless it is wired).
 	sync *services.SyncService
 	// systems owns the hardware history retention and the agent connections

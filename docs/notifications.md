@@ -26,6 +26,8 @@ flowchart LR
   the first verdict only initialises `monitor_states`. This avoids a wave of
   alerts when a monitor is created.
 - `up -> down`, `down -> up` and `degraded` transitions notify.
+- `pending`, `unknown` and `maintenance` are observational states, not verdicts:
+  a transition into or out of them does not page as a synthetic DOWN/UP.
 - Retries mark the heartbeat `important=false` and notifications are only
   evaluated after the retry budget is exhausted.
 - `resend_interval_seconds` exists at the monitor level and at the channel level,
@@ -96,6 +98,29 @@ hardware fields for a consumer that wants to route a box apart from a probe:
 | `use_html` | sends a small HTML table instead of plain text |
 | `skip_tls_verify` | accepts self-signed certificates (internal relays) |
 | `subject_prefix` | prepended to the subject, default `[Up]` |
+| `pool_window_seconds` | `0` (default) sends every alert immediately. A positive value holds alerts for this SMTP channel for that many seconds and delivers the alerts queued in the same window together in **one e-mail** to the same recipients; clamped to `0..3600` |
+
+### SMTP alert pool
+
+An SMTP channel can merge simultaneous failures into one message instead of
+sending one e-mail per monitor. Set **Alert pool window (seconds)** on the channel
+(a positive value, at most 3600):
+
+1. The first alert opens a window of that many seconds. Every alert for the same
+   channel during the window joins the same batch (the window is fixed from the
+   first alert, so a continuous stream of failures cannot postpone the mail).
+2. When the window closes, the scheduler sends one e-mail to the channel's
+   recipients. A batch with one alert keeps the normal subject and body; a batch
+   with several alerts uses a subject such as `[3 alerts] api, db, web` and lists
+   every alert (monitor, target, status, detail, time and link) in the body.
+3. The batch claim is atomic in the database, so only one cluster node sends it.
+   Each queued alert produces its own `notification_logs` row with the shared
+   delivery result, keeping the history readable per monitor.
+4. Channels with `pool_window_seconds: 0` (the default) keep the immediate
+   one-alert-per-e-mail behaviour. Test messages always leave immediately. The
+   pool works for every event dispatched to the channel (status, certificate,
+   domain and hardware alerts) and is scoped per SMTP channel — link the monitors
+   that should share a digest to the same channel.
 
 Under the hood the settings are translated into a shoutrrr URL
 (`internal/notify/urls.go`):
@@ -378,7 +403,7 @@ curl -b cookies.txt -X POST http://localhost:3000/api/notifications \
         "username": "up@example.com", "password": "secret",
         "from": "up@example.com", "to": "ops@example.com,oncall@example.com",
         "secure": false, "use_html": true, "skip_tls_verify": false,
-        "subject_prefix": "[Up]"
+        "subject_prefix": "[Up]", "pool_window_seconds": 30
       }
     }
   }'

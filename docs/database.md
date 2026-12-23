@@ -75,6 +75,8 @@ FLUSH PRIVILEGES;
 | `notifications` | notification channels (SMTP, Webhook, Slack, Discord, Telegram) | few |
 | `notification_logs` | delivery history (success/failure + reason); kept forever unless `NOTIFICATION_LOG_RETENTION_DAYS` is set | thousands |
 | `notification_locks` | de-duplication lock for ANY_WITH_LOCK; pruned after 24 h | thousands (60 s window) |
+| `notification_pool_batches` | SMTP alert pool windows (one per channel and collection window); processed rows pruned after 24 h | few |
+| `notification_pool_items` | one queued alert inside a pool batch, with its serialized message | alert bursts |
 | `nodes` | cluster members, liveness and role | few |
 | `cluster_settings` | failure / node-unavailable / sender strategies (single row) | 1 |
 | `sync_peers` | this node's own view of its peers: liveness, `online_since` (the settle input), the outbox cursor and the last manifest result | few |
@@ -1012,9 +1014,10 @@ milliseconds. Nothing ties the two phases together (the schema declares no forei
 keys), and the purge is resumable: a row that survives a crash belongs to a monitor
 id nobody references, and the orphan reaper collects it at the next maintenance pass
 (see *Orphans of an interrupted deletion* below), without waiting for the retention
-cut-off. A delete pulled from a peer (`sync_apply.go`) still removes everything in
-one transaction, cursor included, because the sync cursor must advance atomically
-with the change — no HTTP client is waiting for it.
+cut-off. A delete pulled from a peer (`sync_apply.go`) follows the same two
+phases: the monitor row, its bounded links and the tombstone stay in the sync
+transaction (with the cursor), and the heartbeat history is queued for the same
+chunked background purge after the commit.
 
 **Deleting a system** (`internal/services/system_write.go`) is the same two phases
 with a heavier tail:
@@ -1040,8 +1043,12 @@ the 30-day default) and `system_container_metrics` one a minute **per container*
 (~2.1M for a machine with fifty containers, see `docs/hardware-monitoring.md` §7).
 They are deleted afterwards, in chunks, with no HTTP client waiting; the response
 is sent as soon as phase one commits. A delete applied from a peer
-(`sync_apply.go`) still removes everything in the transaction the sync cursor
-advances in (`deleteSystemCascade`), for the reason above.
+(`sync_apply.go`) also keeps only the bounded rows in the transaction that
+advances the sync cursor, and queues the samples for the same chunked background
+purge after the commit. A single unbounded `DELETE` inside the sync transaction
+blocked for minutes on one busy machine (`119k` container samples in production):
+the cursor row stayed locked, every peer request and monitor write queued behind
+it, and the sync retried the whole delete again and again.
 
 **Orphans of an interrupted deletion** (`internal/services/orphan_history.go`) are
 the residue neither phase can promise to finish: a background purge that is

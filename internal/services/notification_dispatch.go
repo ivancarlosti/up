@@ -117,21 +117,31 @@ func (s *NotificationService) Test(ctx context.Context, id uint) (*models.Notifi
 	}
 	message := notify.NewMessage(models.EventTest, sample, models.AggregateDown,
 		"Test message sent from Admin > Notifications", 123, s.cfg.NodeID, s.cfg.AppURL, nil)
-	entry := s.deliver(ctx, notification, sample, models.EventTest, message, s.cfg.NodeID)
+	// A test always leaves at once, even when the channel has a pool window: the
+	// operator pressed the button to validate the credentials, not to wait.
+	entry := s.deliverTo(ctx, notification, models.EventTest, message, sample.ID, 0, s.cfg.NodeID)
 	return &entry, nil
 }
 
-// deliver performs a single delivery and stores the outcome.
+// deliver performs a single delivery (or queues it in the SMTP pool) and stores
+// the outcome.
 func (s *NotificationService) deliver(ctx context.Context, notification *models.Notification, monitor *models.Monitor,
 	event models.NotificationEvent, message notify.Message, nodeID string) models.NotificationLog {
 
+	if entry, queued := s.enqueuePooled(ctx, notification, monitor.ID, 0, event, message, nodeID); queued {
+		return entry
+	}
 	return s.deliverTo(ctx, notification, event, message, monitor.ID, 0, nodeID)
 }
 
-// deliverSystem performs a single hardware delivery and stores the outcome.
+// deliverSystem performs a single hardware delivery (or queues it in the SMTP
+// pool) and stores the outcome.
 func (s *NotificationService) deliverSystem(ctx context.Context, notification *models.Notification, system *models.System,
 	event models.NotificationEvent, message notify.Message, nodeID string) models.NotificationLog {
 
+	if entry, queued := s.enqueuePooled(ctx, notification, 0, system.ID, event, message, nodeID); queued {
+		return entry
+	}
 	return s.deliverTo(ctx, notification, event, message, 0, system.ID, nodeID)
 }
 
@@ -263,10 +273,27 @@ func (s *NotificationService) links(ctx context.Context, monitorID uint) ([]mode
 
 // normalizeEvent converts an aggregated status into a notification event.
 func normalizeEvent(status models.AggregateStatus) models.NotificationEvent {
-	if status == models.AggregateUp {
-		return models.EventUp
+	event, _ := notifiableEvent(status)
+	if event == "" {
+		return models.EventDown
 	}
-	return models.EventDown
+	return event
+}
+
+// notifiableEvent reports which notification event a status transition may
+// produce. Pending, unknown and maintenance are observational states, not a
+// verdict: a monitor that could not be checked (database blip, node restart,
+// vote timeout) must not page as DOWN or UP. Only the definitive outage and
+// healthy states are notifiable.
+func notifiableEvent(status models.AggregateStatus) (models.NotificationEvent, bool) {
+	switch status {
+	case models.AggregateUp:
+		return models.EventUp, true
+	case models.AggregateDown, models.AggregateDegraded:
+		return models.EventDown, true
+	default:
+		return "", false
+	}
 }
 
 // eventEnabled tells whether the link opted in for this event.

@@ -933,13 +933,16 @@ func (s *SyncService) applySystem(ctx context.Context, tx *gorm.DB, change model
 
 	if decision == models.ApplyDelete {
 		if current != nil && current.LocalID != 0 {
-			// The peer applied delete keeps everything in this transaction: the sync
-			// cursor advances with it (trackApplied), and no operator is waiting on a
-			// request. The HTTP path is the one that splits the work (see
-			// SystemService.Delete).
-			if err := deleteSystemCascade(tx.WithContext(ctx), current.LocalID); err != nil {
+			// The configuration and the tombstone stay in this transaction so the
+			// deletion is atomic with the sync cursor. The samples do NOT: deleting
+			// one machine's container history can touch hundreds of thousands of
+			// rows, and holding those locks for the whole statement stalled every
+			// peer request and monitor write behind the cursor row. The purge is
+			// queued and runs in chunks after the commit (see sync_purge.go).
+			if err := deleteSystemRow(tx.WithContext(ctx), current.LocalID); err != nil {
 				return decision, err
 			}
+			queueSystemHistoryPurge(ctx, current.LocalID)
 		}
 		return decision, s.trackApplied(ctx, tx, change, 0, true)
 	}

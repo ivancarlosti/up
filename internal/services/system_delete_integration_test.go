@@ -2,8 +2,9 @@
 // system (SystemService.Delete, see system_write.go and docs/database.md §5): the
 // configuration leaves in one short transaction, the history is deleted after the
 // commit in chunks, and a machine that was not asked about keeps its rows. The
-// last part pins the peer path (deleteSystemCascade), which must keep the samples
-// in the same transaction as the row because the sync cursor advances with it.
+// last part pins the peer path (deleteSystemRow + purgeSystemHistoryRows): the
+// configuration and the cursor stay atomic, and the samples leave afterwards in
+// chunks instead of holding the sync transaction for minutes.
 //
 // It is skipped unless UP_SCRATCH_DSN points at a MariaDB/MySQL database. Every row
 // it writes lives inside a transaction that is rolled back at the end. The usual way
@@ -145,20 +146,24 @@ func TestSystemDeleteLive(t *testing.T) {
 		t.Fatalf("the purge of one system left %d container samples of another, want 1", left)
 	}
 
-	// The peer path cannot split the work: the sync cursor advances in the same
-	// transaction (applySystem), so the samples go with the row.
+	// The peer path keeps the configuration and the sync cursor atomic, and defers
+	// the samples to the same chunked purge (applySystem queues it after commit).
 	if err := tx.Transaction(func(inner *gorm.DB) error {
-		return deleteSystemCascade(inner, other.ID)
+		return deleteSystemRow(inner, other.ID)
 	}); err != nil {
-		t.Fatalf("cascading the delete of a system: %v", err)
-	}
-	if left := countRows(t, tx, &models.SystemMetric{}, "system_id = ?", other.ID); left != 0 {
-		t.Fatalf("%d samples survived the cascaded delete, want none", left)
-	}
-	if left := countRows(t, tx, &models.SystemContainerMetric{}, "system_id = ?", other.ID); left != 0 {
-		t.Fatalf("%d container samples survived the cascaded delete, want none", left)
+		t.Fatalf("removing the bounded rows of a peer-deleted system: %v", err)
 	}
 	if left := countRows(t, tx, &models.System{}, "id = ?", other.ID); left != 0 {
-		t.Fatalf("%d system rows survived the cascaded delete, want none", left)
+		t.Fatalf("%d system rows survived the peer delete, want none", left)
+	}
+	if left := countRows(t, tx, &models.SystemMetric{}, "system_id = ?", other.ID); left != 1 {
+		t.Fatalf("the peer delete must leave the history for the deferred purge, got %d", left)
+	}
+	purgeSystemHistoryRows(context.Background(), tx, log, other.ID)
+	if left := countRows(t, tx, &models.SystemMetric{}, "system_id = ?", other.ID); left != 0 {
+		t.Fatalf("%d samples survived the deferred purge, want none", left)
+	}
+	if left := countRows(t, tx, &models.SystemContainerMetric{}, "system_id = ?", other.ID); left != 0 {
+		t.Fatalf("%d container samples survived the deferred purge, want none", left)
 	}
 }

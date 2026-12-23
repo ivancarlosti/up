@@ -44,6 +44,10 @@ func (s *Scheduler) StartMaintenance(ctx context.Context) {
 	// The subscription mailer runs often: a down mail must leave close to its
 	// configured delay, and a recovery mail is immediate.
 	subscriptionTick := time.NewTicker(30 * time.Second)
+	// The SMTP notification pool wakes more often than the other loops: its
+	// window is configured in seconds, and a batch must leave close to its due
+	// moment. The flush itself is a cheap query when nothing is due.
+	poolTick := time.NewTicker(5 * time.Second)
 	// The hardware alert sweep: 30 s is twice the smallest window a rule can set,
 	// so the down edge of a machine that stopped reporting leaves close to the
 	// minute the operator configured.
@@ -81,6 +85,7 @@ func (s *Scheduler) StartMaintenance(ctx context.Context) {
 		defer lighthouseTick.Stop()
 		defer retention.Stop()
 		defer subscriptionTick.Stop()
+		defer poolTick.Stop()
 		defer alertTick.Stop()
 		if pull != nil {
 			defer pull.Stop()
@@ -198,6 +203,15 @@ func (s *Scheduler) StartMaintenance(ctx context.Context) {
 						}
 					}(time.Now().UTC())
 				}
+			case <-poolTick.C:
+				if s.notifications != nil && s.poolRunMu.TryLock() {
+					go func(moment time.Time) {
+						defer s.poolRunMu.Unlock()
+						if err := s.notifications.RunPoolDue(ctx, moment); err != nil {
+							s.log.Error("could not run the smtp notification pool", "error", err)
+						}
+					}(time.Now().UTC())
+				}
 			case <-retention.C:
 				s.purgeRetention(ctx)
 			case <-alertTick.C:
@@ -291,6 +305,16 @@ func (s *Scheduler) purgeRetention(ctx context.Context) {
 		case deleted > 0:
 			s.log.Info("notification log retention purge finished",
 				"deleted", deleted, "older_than_days", s.cfg.NotificationLogRetentionDays)
+		}
+	}
+
+	// Processed SMTP pool batches only exist to keep the delivery crash-safe,
+	// so a day after sending they are pure hygiene.
+	if s.notifications != nil {
+		if deleted, err := s.notifications.PurgePoolOlderThan(ctx, now.Add(-24*time.Hour)); err != nil {
+			s.log.Error("notification pool purge failed", "error", err)
+		} else if deleted > 0 {
+			s.log.Info("notification pool purge finished", "deleted", deleted)
 		}
 	}
 

@@ -589,6 +589,8 @@
     "smtpHtml": "HTML के रूप में भेजें",
     "smtpSkipTLS": "प्रमाणपत्र त्रुटियाँ अनदेखा करें",
     "subjectPrefix": "विषय उपसर्ग",
+    "smtpPool": "अलर्ट पूल विंडो (सेकंड)",
+    "smtpPoolHelp": "0 हर अलर्ट तुरंत भेजता है। सकारात्मक मान इस SMTP चैनल के अलर्ट को उतने सेकंड तक रोकता है और उसी विंडो के अलर्ट को एक ही ईमेल में समान प्राप्तकर्ताओं को भेजता है।",
     "webhookUrl": "Webhook URL",
     "webhookMethod": "विधि",
     "webhookContentType": "Content-Type",

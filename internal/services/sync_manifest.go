@@ -239,12 +239,14 @@ func (s *SyncService) pullSnapshot(ctx context.Context, peer models.Node, entity
 			// A snapshot position is not an outbox position, so no cursor moves
 			// here: only the incremental path advances it.
 			applying := WithApply(ctx)
-			if err := s.db.WithContext(applying).Transaction(func(tx *gorm.DB) error {
-				_, _, err := s.applyChanges(applying, tx, snapshot.Changes)
+			applyCtx, purgeQueue := withSyncPurgeQueue(applying)
+			if err := s.db.WithContext(applyCtx).Transaction(func(tx *gorm.DB) error {
+				_, _, err := s.applyChanges(applyCtx, tx, snapshot.Changes)
 				return err
 			}); err != nil {
 				return err
 			}
+			s.runDeferredPurges(ctx, purgeQueue)
 		}
 		if !snapshot.HasMore {
 			return nil

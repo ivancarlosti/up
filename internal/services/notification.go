@@ -269,6 +269,12 @@ func (s *NotificationService) Delete(ctx context.Context, id uint) error {
 		if err := tx.Where("notification_id = ?", id).Delete(&models.NotificationLog{}).Error; err != nil {
 			return err
 		}
+		if err := tx.Where("notification_id = ?", id).Delete(&models.NotificationPoolItem{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("notification_id = ?", id).Delete(&models.NotificationPoolBatch{}).Error; err != nil {
+			return err
+		}
 		if err := tx.Delete(&models.Notification{}, id).Error; err != nil {
 			return err
 		}

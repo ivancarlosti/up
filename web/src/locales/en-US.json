@@ -589,6 +589,8 @@
     "smtpHtml": "Send as HTML",
     "smtpSkipTLS": "Ignore certificate errors",
     "subjectPrefix": "Subject prefix",
+    "smtpPool": "Alert pool window (seconds)",
+    "smtpPoolHelp": "0 sends every alert immediately. A positive value holds alerts for this SMTP channel during that many seconds and sends the alerts queued in the same window together in one e-mail to the same recipients.",
     "webhookUrl": "Webhook URL",
     "webhookMethod": "Method",
     "webhookContentType": "Content-Type",

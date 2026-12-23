@@ -295,3 +295,18 @@ func TestNotificationNormalizeUpgradesLegacyWebhookTemplate(t *testing.T) {
 		t.Errorf("a blank template must fall back to the default, got:\n%s", got)
 	}
 }
+
+func TestNotificationNormalizePoolWindow(t *testing.T) {
+	n := Notification{Name: "ops", Type: NotificationSMTP, Config: NotificationConfig{
+		SMTP: &SMTPConfig{Host: "smtp.example.com", From: "up@example.com", To: "ops@example.com", PoolWindowSeconds: -10},
+	}}
+	n.Normalize()
+	if n.Config.SMTP.PoolWindowSeconds != 0 {
+		t.Fatalf("a negative pool window must normalize to 0, got %d", n.Config.SMTP.PoolWindowSeconds)
+	}
+	n.Config.SMTP.PoolWindowSeconds = MaxNotificationPoolSeconds + 30
+	n.Normalize()
+	if n.Config.SMTP.PoolWindowSeconds != MaxNotificationPoolSeconds {
+		t.Fatalf("an oversized pool window must clamp to %d, got %d", MaxNotificationPoolSeconds, n.Config.SMTP.PoolWindowSeconds)
+	}
+}

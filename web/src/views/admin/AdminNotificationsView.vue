@@ -55,6 +55,7 @@ function blankSMTP(): SMTPConfig {
     use_html: true,
     skip_tls_verify: false,
     subject_prefix: '[Up]',
+    pool_window_seconds: 0,
   }
 }
 
@@ -215,7 +216,11 @@ function channelPayload(): Partial<Notification> {
   const channel = form.value
   const config: NotificationConfig = {}
   if (channel.type === 'smtp' && channel.config.smtp) {
-    config.smtp = { ...channel.config.smtp, port: Number(channel.config.smtp.port) || 587 }
+    config.smtp = {
+      ...channel.config.smtp,
+      port: Number(channel.config.smtp.port) || 587,
+      pool_window_seconds: Math.max(0, Number(channel.config.smtp.pool_window_seconds) || 0),
+    }
   }
   if (channel.type === 'webhook' && channel.config.webhook) {
     const webhook = channel.config.webhook
@@ -482,6 +487,16 @@ onMounted(load)
           <div class="grid gap-1">
             <Label for="smtp-subject">{{ t('notifications.subjectPrefix') }}</Label>
             <Input id="smtp-subject" v-model="form.config.smtp.subject_prefix" />
+          </div>
+          <div class="grid gap-1">
+            <Label for="smtp-pool" :help="t('notifications.smtpPoolHelp')">{{ t('notifications.smtpPool') }}</Label>
+            <Input
+              id="smtp-pool"
+              v-model="form.config.smtp.pool_window_seconds"
+              type="number"
+              min="0"
+              max="3600"
+            />
           </div>
           <div class="flex flex-wrap items-end gap-4 pb-1">
             <Switch v-model="form.config.smtp.secure">{{ t('notifications.smtpSecure') }}</Switch>

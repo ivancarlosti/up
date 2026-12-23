@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -306,25 +307,32 @@ const systemHistoryPurgeTimeout = 15 * time.Minute
 // logger, the trace) and drops the cancellation, and the timeout is the only bound
 // left.
 func (s *SystemService) purgeSystemHistory(ctx context.Context, id uint) {
+	purgeSystemHistoryRows(ctx, s.db, s.log, id)
+}
+
+// purgeSystemHistoryRows is the shared chunked purge used by the local delete and
+// by the peer-applied delete (see sync_purge.go). It never touches the system row
+// or the bounded link rows: it assumes phase one already removed them.
+func purgeSystemHistoryRows(ctx context.Context, db *gorm.DB, log *slog.Logger, id uint) {
 	purgeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), systemHistoryPurgeTimeout)
 	defer cancel()
 
 	began := time.Now()
 	deleted := int64(0)
 	for _, model := range systemHistoryModels {
-		count, err := deleteInChunks(purgeCtx, s.db, model, systemHistoryChunk, "system_id = ?", id)
+		count, err := deleteInChunks(purgeCtx, db, model, systemHistoryChunk, "system_id = ?", id)
 		deleted += count
 		if err != nil {
 			// Not a failed deletion: the system is already gone from every listing.
 			// The rows that are left belong to a system id nobody references, and the
 			// orphan reaper collects them at the next maintenance pass, without waiting
 			// for the retention cut-off.
-			s.log.Warn("could not finish deleting the history of a deleted system: the orphan reaper will collect it",
+			log.Warn("could not finish deleting the history of a deleted system: the orphan reaper will collect it",
 				"system_id", id, "deleted", deleted, "error", err)
 			return
 		}
 	}
-	s.log.Info("system history deleted",
+	log.Info("system history deleted",
 		"id", id, "rows", deleted, "took_ms", time.Since(began).Milliseconds())
 }
 
@@ -340,20 +348,6 @@ func deleteSystemRow(tx *gorm.DB, id uint) error {
 		return fmt.Errorf("removing system %d: %w", id, err)
 	}
 	return nil
-}
-
-// deleteSystemCascade removes the samples too, inside the caller's transaction.
-//
-// It is only used where the work cannot be split: a delete pulled from a peer
-// advances the sync cursor in the same transaction (see applySystem in
-// sync_apply_entities.go), and no HTTP client is waiting for it.
-func deleteSystemCascade(tx *gorm.DB, id uint) error {
-	for _, model := range systemHistoryModels {
-		if err := tx.Where("system_id = ?", id).Delete(model).Error; err != nil {
-			return fmt.Errorf("removing the history of system %d: %w", id, err)
-		}
-	}
-	return deleteSystemRow(tx, id)
 }
 
 // RotateToken replaces the agent token of a system.

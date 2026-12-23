@@ -589,6 +589,8 @@
     "smtpHtml": "以 HTML 发送",
     "smtpSkipTLS": "忽略证书错误",
     "subjectPrefix": "主题前缀",
+    "smtpPool": "告警池窗口（秒）",
+    "smtpPoolHelp": "0 表示立即发送每条告警。正数表示在该秒数内暂存此 SMTP 通道的告警，并将同一窗口内的告警合并为一封邮件发送给相同收件人。",
     "webhookUrl": "Webhook 地址",
     "webhookMethod": "方法",
     "webhookContentType": "Content-Type",

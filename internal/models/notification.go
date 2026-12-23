@@ -115,6 +115,29 @@ type SMTPConfig struct {
 	UseHTML       bool   `json:"use_html"`
 	SkipTLSVerify bool   `json:"skip_tls_verify"`
 	SubjectPrefix string `json:"subject_prefix"`
+	// PoolWindowSeconds groups the alerts of this SMTP channel: when greater
+	// than zero, alerts are held for this many seconds and the ones queued in
+	// the same window are delivered in a single e-mail to the channel's
+	// recipients. 0 keeps the historical immediate delivery.
+	PoolWindowSeconds int `json:"pool_window_seconds"`
+}
+
+// Notification pool limits. A pool window is opt-in (0 disables it), and one
+// hour is the longest hold that still makes sense for an alert.
+const (
+	DefaultNotificationPoolSeconds = 0
+	MaxNotificationPoolSeconds     = 3600
+)
+
+// NormalizeNotificationPoolSeconds clamps a configured SMTP pool window.
+func NormalizeNotificationPoolSeconds(value int) int {
+	if value <= 0 {
+		return 0
+	}
+	if value > MaxNotificationPoolSeconds {
+		return MaxNotificationPoolSeconds
+	}
+	return value
 }
 
 // WebhookConfig describes the HTTP webhook delivery settings. BodyTemplate is
@@ -376,6 +399,7 @@ func (n *Notification) Normalize() {
 		if n.Config.SMTP.Port == 0 {
 			n.Config.SMTP.Port = 587
 		}
+		n.Config.SMTP.PoolWindowSeconds = NormalizeNotificationPoolSeconds(n.Config.SMTP.PoolWindowSeconds)
 	case NotificationWebhook:
 		if n.Config.Webhook == nil {
 			n.Config.Webhook = &WebhookConfig{Method: "POST", ContentType: "application/json"}
@@ -510,6 +534,56 @@ func (n *Notification) Validate() string {
 	}
 	return ""
 }
+
+// Notification pool states. A batch is pending while it collects alerts (and
+// while it waits for its due moment), then claimed as sending by one node.
+const (
+	NotificationPoolPending = "pending"
+	NotificationPoolSending = "sending"
+	NotificationPoolSent    = "sent"
+	NotificationPoolFailed  = "failed"
+	NotificationPoolSkipped = "skipped"
+)
+
+// NotificationPoolBatch is one window of an SMTP notification pool: every alert
+// queued for a channel while the window is open joins the same batch, and the
+// batch is delivered as a single e-mail when DueAt arrives.
+type NotificationPoolBatch struct {
+	ID             uint   `gorm:"primaryKey" json:"id"`
+	NotificationID uint   `gorm:"not null;index" json:"notification_id"`
+	Status         string `gorm:"size:12;not null;default:pending;index" json:"status"`
+	// DueAt is the end of the collection window (the first alert's arrival plus
+	// the channel's pool_window_seconds). A fixed window is used instead of a
+	// debounce so a continuous stream of failures cannot postpone the alert
+	// indefinitely.
+	DueAt       time.Time  `gorm:"not null;index" json:"due_at"`
+	ClaimedAt   *time.Time `json:"claimed_at"`
+	ProcessedAt *time.Time `json:"processed_at"`
+	LastError   string     `gorm:"size:1000" json:"last_error"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// TableName keeps the pool batch table name stable.
+func (NotificationPoolBatch) TableName() string { return "notification_pool_batches" }
+
+// NotificationPoolItem is one alert waiting in a batch. MessageJSON is the
+// serialized notify.Message built when the event happened, so the pooled e-mail
+// keeps the detail, latency, node, target and links of every individual alert.
+type NotificationPoolItem struct {
+	ID             uint              `gorm:"primaryKey" json:"id"`
+	BatchID        uint              `gorm:"not null;index" json:"batch_id"`
+	NotificationID uint              `gorm:"not null;index" json:"notification_id"`
+	MonitorID      uint              `gorm:"index" json:"monitor_id"`
+	SystemID       uint              `gorm:"index" json:"system_id"`
+	Event          NotificationEvent `gorm:"size:24;not null" json:"event"`
+	MessageJSON    string            `gorm:"type:text;not null" json:"-"`
+	NodeID         string            `gorm:"size:64" json:"node_id"`
+	CreatedAt      time.Time         `json:"created_at"`
+}
+
+// TableName keeps the pool item table name stable.
+func (NotificationPoolItem) TableName() string { return "notification_pool_items" }
 
 // EffectiveResendInterval returns the re-notification interval of a channel
 // taking the monitor level override into account (the larger value wins, 0

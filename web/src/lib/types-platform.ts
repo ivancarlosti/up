@@ -25,6 +25,8 @@ export interface SMTPConfig {
   use_html: boolean
   skip_tls_verify: boolean
   subject_prefix: string
+  /** Hold SMTP alerts for this many seconds and send them together (0 = off). */
+  pool_window_seconds: number
 }
 
 export interface WebhookConfig {
