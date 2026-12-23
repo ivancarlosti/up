@@ -1,3 +1,10 @@
+# [10.19.0](https://github.com/ivancarlosti/up/compare/v10.18.0...v10.19.0) (2026-12-23)
+
+
+### Features
+
+* **notifications:** add optional SMTP alert pooling ([cb31b22](https://github.com/ivancarlosti/up/commit/cb31b22dfa600409e6b8e74006e3da42d10619df))
+
 # [10.18.0](https://github.com/ivancarlosti/up/compare/v10.17.0...v10.18.0) (2026-12-18)
 
 
