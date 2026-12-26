@@ -178,7 +178,7 @@ watch(
       <Switch v-model="config.case_sensitive as boolean">{{ t('monitor.caseSensitive') }}</Switch>
     </div>
 
-    <div v-if="type === 'keyword'" class="grid gap-2 sm:col-span-2">
+    <div v-if="type === 'http' || type === 'keyword'" class="grid gap-2 sm:col-span-2">
       <div class="flex items-center justify-between gap-2">
         <Label :help="t('monitor.headerRulesHelp')">{{ t('monitor.headerRules') }}</Label>
         <Button variant="outline" size="sm" @click="addHeaderRule">

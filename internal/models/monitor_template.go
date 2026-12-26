@@ -337,6 +337,8 @@ func (t *MonitorTemplate) Validate() string {
 		if t.Config.Method == "HEAD" && keywordSet {
 			return "config.method cannot be HEAD while config.keyword requires a response body"
 		}
+	}
+	if t.Type == MonitorTypeHTTP || t.Type == MonitorTypeKeyword {
 		if problem := validateResponseHeaderRules(t.Config.HeaderRules); problem != "" {
 			return problem
 		}

@@ -11,9 +11,10 @@ type Header struct {
 	Value string `json:"value"`
 }
 
-// ResponseHeaderRule is one assertion on a response header of a keyword monitor.
-// Match is one of ResponseHeaderMatches; Value is required for every mode except
-// "present"; Invert flips the assertion (the header must NOT match).
+// ResponseHeaderRule is one assertion on a response header of an HTTP(s) or
+// keyword monitor. Match is one of ResponseHeaderMatches; Value is required for
+// every mode except "present"; Invert flips the assertion (the header must NOT
+// match).
 type ResponseHeaderRule struct {
 	Header string `json:"header"`
 	Match  string `json:"match"`
@@ -62,11 +63,11 @@ type MonitorConfig struct {
 	CacheBuster         bool   `json:"cache_buster,omitempty"`          // append a random up_cachebuster parameter
 	AcceptedStatusCodes string `json:"accepted_status_codes,omitempty"` // "200-299,301"
 
-	// --- Keyword ----------------------------------------------------------
+	// --- Keyword and response header assertions ---------------------------
 	Keyword       string               `json:"keyword,omitempty"`
 	InvertKeyword bool                 `json:"invert_keyword,omitempty"`
 	CaseSensitive bool                 `json:"case_sensitive,omitempty"`
-	HeaderRules   []ResponseHeaderRule `json:"header_rules,omitempty"`
+	HeaderRules   []ResponseHeaderRule `json:"header_rules,omitempty"` // shared by HTTP and Keyword
 
 	// --- Lighthouse web performance ---------------------------------------
 	// LighthouseStrategy selects how PageSpeed Insights renders the page when
@@ -190,11 +191,10 @@ func (c *MonitorConfig) Normalize(monitorType MonitorType) {
 		}
 		c.LighthouseStrategy = NormalizeLighthouseStrategy(c.LighthouseStrategy)
 		c.LighthouseInterval = NormalizeLighthouseInterval(c.LighthouseInterval)
-		if monitorType == MonitorTypeKeyword {
-			c.HeaderRules = normalizeResponseHeaderRules(c.HeaderRules)
-		} else {
-			c.HeaderRules = nil
-		}
+		// Header assertions are shared by both HTTP(s) types: an http monitor can
+		// check headers without a keyword, and a keyword monitor can combine them
+		// with its body assertion.
+		c.HeaderRules = normalizeResponseHeaderRules(c.HeaderRules)
 	case MonitorTypeDNS:
 		c.Hostname = strings.TrimSpace(c.Hostname)
 		c.RecordType = strings.ToUpper(strings.TrimSpace(c.RecordType))
@@ -238,6 +238,7 @@ func (c MonitorConfig) PruneToType(monitorType MonitorType) MonitorConfig {
 			BasicPass: c.BasicPass, BearerToken: c.BearerToken, IgnoreTLS: c.IgnoreTLS,
 			MaxRedirects: c.MaxRedirects, maxRedirectsSet: c.maxRedirectsSet,
 			CacheBuster: c.CacheBuster, AcceptedStatusCodes: c.AcceptedStatusCodes,
+			HeaderRules:        c.HeaderRules,
 			LighthouseStrategy: c.LighthouseStrategy,
 			LighthouseInterval: c.LighthouseInterval,
 			IPFamily:           c.IPFamily,

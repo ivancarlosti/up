@@ -45,8 +45,11 @@ func TestMonitorConfigPruneToType(t *testing.T) {
 	if http.URL != "https://example.com" || http.Method != "POST" || !http.IgnoreTLS || http.AcceptedStatusCodes != "200" {
 		t.Fatalf("http config = %+v", http)
 	}
-	if http.Keyword != "" || len(http.HeaderRules) != 0 || http.Host != "" || http.Hostname != "" || http.ServerName != "" {
+	if http.Keyword != "" || http.Host != "" || http.Hostname != "" || http.ServerName != "" {
 		t.Fatalf("the options of the other types must be dropped: %+v", http)
+	}
+	if len(http.HeaderRules) != 1 || http.HeaderRules[0].Header != "Location" {
+		t.Fatalf("http prune must keep header rules: %+v", http.HeaderRules)
 	}
 
 	keyword := full.PruneToType(MonitorTypeKeyword)

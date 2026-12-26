@@ -86,7 +86,7 @@ monitor instead of being a side effect of the resolver.
 | Field | Values | Notes |
 |---|---|---|
 | `url` | absolute http(s) URL | required |
-| `method` | GET POST PUT PATCH DELETE HEAD OPTIONS | default GET; `HEAD` is only valid on a keyword monitor when no body `keyword` is set (header-only check) |
+| `method` | GET POST PUT PATCH DELETE HEAD OPTIONS | default GET; `HEAD` is rejected on a keyword monitor that also has a body `keyword` |
 | `encoding` | json, form, xml, raw | `Content-Type`: `application/json`, `application/x-www-form-urlencoded`, `application/xml`, `text/plain` |
 | `body` | string | sent verbatim (for `form` it is URL-encoded) |
 | `headers[]` | list of `{key,value}` | dynamic key/value editor in the UI |
@@ -98,19 +98,23 @@ monitor instead of being a side effect of the resolver.
 | `keyword` | string | **keyword type only**; required unless `header_rules` has at least one rule |
 | `invert_keyword` | bool | the keyword must be **absent** |
 | `case_sensitive` | bool | default insensitive |
-| `header_rules[]` | list of response header assertions | **keyword type only**: `{header, match, value, invert}`; `match` is `present`, `equals`, `contains`, `regex` or `url_host`; all rules are ANDed |
+| `header_rules[]` | list of response header assertions | **http and keyword**: `{header, match, value, invert}`; `match` is `present`, `equals`, `contains`, `regex` or `url_host`; all rules are ANDed. Optional on `http`, where it checks headers without a keyword |
 
 Behaviour:
 
 - A response whose status is outside `accepted_status_codes` is **down** and the
   message shows the code, the reason phrase and the accepted list.
-- Keyword matching runs over the first 512 KiB of the body. When `header_rules`
-  is configured, the body `keyword` is optional; at least one assertion (keyword
-  or header rule) is required. `HEAD` is accepted only when there is no body
-  keyword. `url_host` resolves the header value as a URL relative to the monitor
-  URL and compares only the hostname (case-insensitive), so `evil-example.com`
-  cannot satisfy `example.com`. With `max_redirects=0`, the headers checked are
-  the ones of the 3xx response itself.
+- An `http` monitor with `header_rules` checks the assertions after the status
+  check and is **up** only when both pass; without rules it stays the simple
+  status probe. For a header-only monitor, choose the `http` type and add the
+  rules - no keyword is needed. Keyword matching runs over the first 512 KiB of
+  the body. When `header_rules` is configured on a `keyword` monitor, the body
+  `keyword` is optional; at least one assertion (keyword or header rule) is
+  required there. `HEAD` is accepted when there is no body keyword. `url_host`
+  resolves the header value as a URL relative to the monitor URL and compares
+  only the hostname (case-insensitive), so `evil-example.com` cannot satisfy
+  `example.com`. With `max_redirects=0`, the headers checked are the ones of the
+  3xx response itself.
 - Network errors are normalised into a short message (`connection refused`,
   `timeout exceeded`, `DNS resolution failed`, `TLS certificate error`).
 - `upside_down=true` inverts the final status (a keyword that must NOT appear).
@@ -206,12 +210,12 @@ Keyword example:
 }
 ```
 
-Redirect + `Location` header example (no body keyword needed):
+Redirect + `Location` header example (an `http` monitor, no keyword):
 
 ```json
 {
   "name": "Legacy redirect",
-  "type": "keyword",
+  "type": "http",
   "config": {
     "url": "https://example.com/old",
     "method": "HEAD",
@@ -484,7 +488,7 @@ name,target[,type,keyword,tags,interval]
 | `name` | monitor name (required) |
 | `target` | URL (`http://`/`https://` or `ws://`/`wss://` required), `host` or `host:port` |
 | `type` | overrides the template type: any of `http`, `keyword`, `tcp`, `dns`, `ssl`, `websocket` |
-| `keyword` | required when the row is a keyword monitor |
+| `keyword` | required when the row is a keyword monitor without header rules in the template |
 | `tags` | overrides the template tags |
 | `interval` | overrides the template interval (seconds, minimum 5) |
 

@@ -91,11 +91,22 @@ func TestMonitorConfigKeywordHeaderRulesNormalizeAndValidate(t *testing.T) {
 	if problem := badRule.Validate(MonitorTypeKeyword); !strings.Contains(problem, "regular expression") {
 		t.Fatalf("invalid regex accepted: %q", problem)
 	}
-	// Header rules belong to keyword monitors only.
+	// Header rules are shared by HTTP monitors: a header-only check needs no
+	// keyword, and invalid rules are rejected on both types.
 	httpConfig := MonitorConfig{URL: "https://example.com", Method: "GET", Encoding: "json",
-		HeaderRules: []ResponseHeaderRule{{Header: "X", Match: ResponseHeaderEquals, Value: "1"}}}
+		HeaderRules: []ResponseHeaderRule{{Header: "  X  ", Match: " Equals ", Value: " 1 "}}}
 	httpConfig.Normalize(MonitorTypeHTTP)
-	if len(httpConfig.HeaderRules) != 0 {
-		t.Fatalf("HTTP monitor kept keyword header rules: %+v", httpConfig.HeaderRules)
+	if len(httpConfig.HeaderRules) != 1 || httpConfig.HeaderRules[0].Header != "X" ||
+		httpConfig.HeaderRules[0].Match != ResponseHeaderEquals || httpConfig.HeaderRules[0].Value != "1" {
+		t.Fatalf("HTTP header rules not normalized: %+v", httpConfig.HeaderRules)
+	}
+	if problem := httpConfig.Validate(MonitorTypeHTTP); problem != "" {
+		t.Fatalf("HTTP monitor with header rules rejected: %s", problem)
+	}
+	badHTTP := MonitorConfig{URL: "https://example.com", Method: "GET", Encoding: "json",
+		HeaderRules: []ResponseHeaderRule{{Header: "X", Match: ResponseHeaderRegex, Value: "["}}}
+	badHTTP.Normalize(MonitorTypeHTTP)
+	if problem := badHTTP.Validate(MonitorTypeHTTP); !strings.Contains(problem, "regular expression") {
+		t.Fatalf("invalid HTTP regex accepted: %q", problem)
 	}
 }

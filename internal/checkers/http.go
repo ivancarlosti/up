@@ -43,10 +43,25 @@ func cacheBusterValue() string {
 	return strconv.FormatInt(time.Now().UnixNano(), 36)
 }
 
-// checkHTTP performs the HTTP(s) probe and returns the raw (not inverted)
-// result together with the response body, which the keyword checker reuses.
+// checkHTTP performs the HTTP(s) probe and validates the optional response
+// header assertions. An http monitor without header rules is the simple status
+// check it always was; adding a rule lets it inspect response headers without
+// selecting the keyword type.
 func checkHTTP(ctx context.Context, monitor *models.Monitor, plan probePlan) Result {
-	result, _, _ := httpRequest(ctx, monitor, plan)
+	result, _, headers := httpRequest(ctx, monitor, plan)
+	if result.Status != models.StatusUp {
+		return result
+	}
+	problems := matchResponseHeaderRules(monitor.Config.URL, headers, monitor.Config.HeaderRules)
+	if len(problems) > 0 {
+		result.Status = models.StatusDown
+		result.Message = fmt.Sprintf("%s (%s)", strings.Join(problems, "; "), result.Message)
+		return result
+	}
+	if len(monitor.Config.HeaderRules) > 0 {
+		result.Message = fmt.Sprintf("%d header rule(s) matched (%s)",
+			len(monitor.Config.HeaderRules), result.Message)
+	}
 	return result
 }
 

@@ -56,9 +56,11 @@ func (c *MonitorConfig) Validate(monitorType MonitorType) string {
 			if c.Method == "HEAD" && keywordSet {
 				return "config.method cannot be HEAD while config.keyword requires a response body"
 			}
-			if problem := validateResponseHeaderRules(c.HeaderRules); problem != "" {
-				return problem
-			}
+		}
+		// Header assertions are shared by the HTTP and Keyword probes: an http
+		// monitor can check headers without carrying a keyword.
+		if problem := validateResponseHeaderRules(c.HeaderRules); problem != "" {
+			return problem
 		}
 	case MonitorTypeTCP:
 		if c.Host == "" {
@@ -100,7 +102,7 @@ func (c *MonitorConfig) Validate(monitorType MonitorType) string {
 	return ""
 }
 
-// validateResponseHeaderRules checks the assertions of a keyword monitor.
+// validateResponseHeaderRules checks the assertions of an HTTP or keyword monitor.
 func validateResponseHeaderRules(rules []ResponseHeaderRule) string {
 	for i, rule := range rules {
 		if strings.TrimSpace(rule.Header) == "" {

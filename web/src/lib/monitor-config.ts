@@ -29,10 +29,10 @@ import type {
  * a monitor type or one of its options is added (see `docs/architecture.md`).
  *
  * Fields shared by several types (`host`/`port` for TCP and SSL, `ignore_tls`,
- * the headers and the credentials for HTTP, Keyword and WebSocket, `send`/`expect`
- * for TCP and WebSocket, `ip_family` for every type) are listed by each of them on
- * purpose, so a switch between those types does not lose the value the new one
- * still uses.
+ * the headers and the credentials for HTTP, Keyword and WebSocket, `header_rules`
+ * for HTTP and Keyword, `send`/`expect` for TCP and WebSocket, `ip_family` for
+ * every type) are listed by each of them on purpose, so a switch between those
+ * types does not lose the value the new one still uses.
  */
 export const CONFIG_FIELDS: Record<MonitorType, readonly (keyof MonitorConfig)[]> = {
   http: [
@@ -49,6 +49,7 @@ export const CONFIG_FIELDS: Record<MonitorType, readonly (keyof MonitorConfig)[]
     'max_redirects',
     'cache_buster',
     'accepted_status_codes',
+    'header_rules',
     'ip_family',
     // The strategy and the cadence of the Lighthouse run (see
     // `supportsLighthouse`): they travel with the two HTTP(s) types, and the

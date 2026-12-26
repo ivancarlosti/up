@@ -34,7 +34,7 @@ export interface Header {
 
 export type ResponseHeaderMatch = 'present' | 'equals' | 'contains' | 'regex' | 'url_host'
 
-/** One assertion on a response header of a keyword monitor. */
+/** One assertion on a response header of an HTTP or keyword monitor. */
 export interface ResponseHeaderRule {
   header: string
   match: ResponseHeaderMatch

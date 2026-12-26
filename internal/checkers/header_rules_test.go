@@ -13,20 +13,25 @@ import (
 	"github.com/ivancarlosti/up/internal/models"
 )
 
-func keywordMonitorFromJSON(t *testing.T, raw string) *models.Monitor {
+func monitorFromJSON(t *testing.T, monitorType models.MonitorType, raw string) *models.Monitor {
 	t.Helper()
 	var config models.MonitorConfig
 	if err := json.Unmarshal([]byte(raw), &config); err != nil {
 		t.Fatalf("unmarshalling monitor config: %v", err)
 	}
-	config.Normalize(models.MonitorTypeKeyword)
+	config.Normalize(monitorType)
 	monitor := &models.Monitor{
-		Name: "keyword", Type: models.MonitorTypeKeyword, TimeoutSeconds: 5, Config: config,
+		Name: string(monitorType), Type: monitorType, TimeoutSeconds: 5, Config: config,
 	}
-	if problem := config.Validate(models.MonitorTypeKeyword); problem != "" {
+	if problem := config.Validate(monitorType); problem != "" {
 		t.Fatalf("test config is invalid: %s", problem)
 	}
 	return monitor
+}
+
+func keywordMonitorFromJSON(t *testing.T, raw string) *models.Monitor {
+	t.Helper()
+	return monitorFromJSON(t, models.MonitorTypeKeyword, raw)
 }
 
 func TestCheckKeywordRedirectHeaderRules(t *testing.T) {
@@ -146,6 +151,74 @@ func TestCheckKeywordRedirectHeaderRules(t *testing.T) {
 		result := Check(context.Background(), keywordMonitorFromJSON(t, raw), "")
 		if result.Status != models.StatusDown || !strings.Contains(result.Message, "keyword not found") {
 			t.Fatalf("result = %+v, want keyword failure", result)
+		}
+	})
+}
+
+func TestCheckHTTPHeaderRules(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/headers":
+			w.Header().Set("X-Health", "status=green")
+			w.WriteHeader(http.StatusOK)
+		case "/redirect":
+			w.Header().Set("Location", "https://target.example.com/new")
+			w.WriteHeader(http.StatusFound)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer server.Close()
+
+	t.Run("http monitor checks a header without a keyword", func(t *testing.T) {
+		raw := fmt.Sprintf(`{
+			"url": %q,
+			"method": "GET",
+			"accepted_status_codes": "200",
+			"header_rules": [
+				{"header":"X-Health","match":"equals","value":"status=green"}
+			]
+		}`, server.URL+"/headers")
+		result := Check(context.Background(), monitorFromJSON(t, models.MonitorTypeHTTP, raw), "")
+		if result.Status != models.StatusUp || !strings.Contains(result.Message, "1 header rule(s) matched") {
+			t.Fatalf("result = %+v, want up with header rule message", result)
+		}
+	})
+
+	t.Run("failed header rule makes the http monitor down", func(t *testing.T) {
+		raw := fmt.Sprintf(`{
+			"url": %q,
+			"method": "GET",
+			"accepted_status_codes": "200",
+			"header_rules": [
+				{"header":"X-Health","match":"equals","value":"status=red"}
+			]
+		}`, server.URL+"/headers")
+		result := Check(context.Background(), monitorFromJSON(t, models.MonitorTypeHTTP, raw), "")
+		if result.Status != models.StatusDown || !strings.Contains(result.Message, "header X-Health does not match equals") {
+			t.Fatalf("result = %+v, want down header failure", result)
+		}
+	})
+
+	t.Run("http monitor inspects redirect Location with HEAD and zero redirects", func(t *testing.T) {
+		raw := fmt.Sprintf(`{
+			"url": %q,
+			"method": "HEAD",
+			"accepted_status_codes": "301,302",
+			"max_redirects": 0,
+			"header_rules": [{"header":"Location","match":"url_host","value":"target.example.com"}]
+		}`, server.URL+"/redirect")
+		result := Check(context.Background(), monitorFromJSON(t, models.MonitorTypeHTTP, raw), "")
+		if result.Status != models.StatusUp || result.StatusCode != http.StatusFound {
+			t.Fatalf("result = %+v, want up 302", result)
+		}
+	})
+
+	t.Run("http monitor without rules keeps the status-only message", func(t *testing.T) {
+		raw := fmt.Sprintf(`{"url": %q, "method": "GET", "accepted_status_codes": "200"}`, server.URL+"/headers")
+		result := Check(context.Background(), monitorFromJSON(t, models.MonitorTypeHTTP, raw), "")
+		if result.Status != models.StatusUp || strings.Contains(result.Message, "header rule") {
+			t.Fatalf("result = %+v, want plain status result", result)
 		}
 	})
 }
