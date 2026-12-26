@@ -1,3 +1,10 @@
+# [10.21.0](https://github.com/ivancarlosti/up/compare/v10.20.0...v10.21.0) (2026-12-26)
+
+
+### Features
+
+* **monitors:** support response header rules on HTTP monitors ([74e36f6](https://github.com/ivancarlosti/up/commit/74e36f68595a7715e725d1a435e216f7a622276f))
+
 # [10.20.0](https://github.com/ivancarlosti/up/compare/v10.19.0...v10.20.0) (2026-12-23)
 
 
