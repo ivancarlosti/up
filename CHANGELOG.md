@@ -1,3 +1,10 @@
+## [10.22.3](https://github.com/ivancarlosti/up/compare/v10.22.2...v10.22.3) (2026-12-29)
+
+
+### Performance Improvements
+
+* **status-history:** fold status runs in the database to speed up reports ([e5742cd](https://github.com/ivancarlosti/up/commit/e5742cd19ea73af2bc5af6bb91e712e3b2f768f0))
+
 ## [10.22.2](https://github.com/ivancarlosti/up/compare/v10.22.1...v10.22.2) (2026-12-29)
 
 
