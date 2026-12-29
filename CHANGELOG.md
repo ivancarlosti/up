@@ -1,3 +1,10 @@
+## [10.22.2](https://github.com/ivancarlosti/up/compare/v10.22.1...v10.22.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **status-history:** handle nullable heartbeat fields ([a329d1f](https://github.com/ivancarlosti/up/commit/a329d1fb65f68dd3545af32b07a16cf8088cec94))
+
 ## [10.22.1](https://github.com/ivancarlosti/up/compare/v10.22.0...v10.22.1) (2026-12-29)
 
 
