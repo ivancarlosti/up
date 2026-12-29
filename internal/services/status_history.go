@@ -425,14 +425,24 @@ func (s *StatsService) statusHistory(ctx context.Context, monitorID uint, since,
 	}
 	for rows.Next() {
 		var (
-			point  statusPoint
-			status int
+			point     statusPoint
+			status    int
+			createdAt sql.NullTime
+			latency   sql.NullInt64
 		)
-		if err := rows.Scan(&point.ID, &status, &point.CreatedAt, &point.LatencyMS); err != nil {
+		if err := rows.Scan(&point.ID, &status, &createdAt, &latency); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("scanning the heartbeat history: %w", err)
 		}
+		if !createdAt.Valid {
+			continue
+		}
 		point.Status = models.HeartbeatStatus(status)
+		point.CreatedAt = createdAt.Time
+		// latency_ms is nullable in the schema (older rows and some legacy
+		// imports carry NULL): a direct Scan into int64 used to fail the whole
+		// report on such a row.
+		point.LatencyMS = latency.Int64
 		builder.add(point)
 	}
 	if err := rows.Err(); err != nil {
@@ -481,11 +491,11 @@ func (s *StatsService) heartbeatDetails(ctx context.Context, ids []uint) (map[ui
 		return out, nil
 	}
 	type detailRow struct {
-		ID         uint   `gorm:"column:id"`
-		LatencyMS  int64  `gorm:"column:latency_ms"`
-		StatusCode int    `gorm:"column:status_code"`
-		Message    string `gorm:"column:message"`
-		NodeID     string `gorm:"column:node_id"`
+		ID         uint           `gorm:"column:id"`
+		LatencyMS  sql.NullInt64  `gorm:"column:latency_ms"`
+		StatusCode sql.NullInt64  `gorm:"column:status_code"`
+		Message    sql.NullString `gorm:"column:message"`
+		NodeID     sql.NullString `gorm:"column:node_id"`
 	}
 	for start := 0; start < len(ids); start += heartbeatDetailChunk {
 		end := start + heartbeatDetailChunk
@@ -501,10 +511,10 @@ func (s *StatsService) heartbeatDetails(ctx context.Context, ids []uint) (map[ui
 		}
 		for _, row := range rows {
 			out[row.ID] = heartbeatDetail{
-				LatencyMS:  row.LatencyMS,
-				StatusCode: row.StatusCode,
-				Message:    row.Message,
-				NodeID:     row.NodeID,
+				LatencyMS:  row.LatencyMS.Int64,
+				StatusCode: int(row.StatusCode.Int64),
+				Message:    row.Message.String,
+				NodeID:     row.NodeID.String,
 			}
 		}
 	}
@@ -539,16 +549,22 @@ func (s *StatsService) attachIncidentFailures(ctx context.Context, monitorID uin
 	incidentIndex := 0
 	for rows.Next() {
 		var (
-			at         time.Time
-			statusCode int
-			message    string
+			at         sql.NullTime
+			statusCode sql.NullInt64
+			message    sql.NullString
 		)
 		if err := rows.Scan(&at, &statusCode, &message); err != nil {
 			return fmt.Errorf("scanning the failed checks: %w", err)
 		}
+		if !at.Valid {
+			continue
+		}
+		atTime := at.Time
+		code := int(statusCode.Int64)
+		text := message.String
 		for incidentIndex < len(incidents) {
 			recovered := incidents[incidentIndex].incident.RecoveredAt
-			if recovered != nil && !at.Before(*recovered) {
+			if recovered != nil && !atTime.Before(*recovered) {
 				incidentIndex++
 				continue
 			}
@@ -558,30 +574,30 @@ func (s *StatsService) attachIncidentFailures(ctx context.Context, monitorID uin
 			break
 		}
 		incident := &incidents[incidentIndex].incident
-		if at.Before(incident.StartedAt) {
+		if atTime.Before(incident.StartedAt) {
 			continue
 		}
-		key := fmt.Sprintf("%d\x00%s", statusCode, message)
+		key := fmt.Sprintf("%d\x00%s", code, text)
 		accumulator := &accumulators[incidentIndex]
 		index, ok := accumulator.index[key]
 		if !ok {
 			accumulator.index[key] = len(accumulator.failures)
 			accumulator.failures = append(accumulator.failures, models.IncidentFailure{
-				Message:    message,
-				StatusCode: statusCode,
+				Message:    text,
+				StatusCode: code,
 				Count:      1,
-				FirstAt:    at,
-				LastAt:     at,
+				FirstAt:    atTime,
+				LastAt:     atTime,
 			})
 			continue
 		}
 		failure := &accumulator.failures[index]
 		failure.Count++
-		if at.Before(failure.FirstAt) {
-			failure.FirstAt = at
+		if atTime.Before(failure.FirstAt) {
+			failure.FirstAt = atTime
 		}
-		if at.After(failure.LastAt) {
-			failure.LastAt = at
+		if atTime.After(failure.LastAt) {
+			failure.LastAt = atTime
 		}
 	}
 	if err := rows.Err(); err != nil {
