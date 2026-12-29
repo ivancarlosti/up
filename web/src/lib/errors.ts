@@ -12,6 +12,10 @@ const EXPLANATORY_CODES = new Set([
   'ERR_VALIDATION',
   'ERR_NOTIFICATION_CONFIG_INVALID',
   'ERR_MONITOR_CONFIG_INVALID',
+  // The backend wraps the real database/service failure in the message of an
+  // internal error; showing it turns a generic toast into the actual cause
+  // (and keeps the report export debuggable).
+  'ERR_INTERNAL',
 ])
 
 /** detail strips the prefix that the translated sentence already carries. */
@@ -46,7 +50,8 @@ export function translateError(error: unknown): string {
   if (error instanceof APIError) {
     const base = translateCode(error.code, error.message || '')
     const extra = EXPLANATORY_CODES.has(error.code) ? detail(error.message) : ''
-    return extra && !base.includes(extra) ? `${base} — ${extra}` : base
+    const same = extra && base.toLowerCase().includes(extra.toLowerCase())
+    return extra && !same ? `${base} — ${extra}` : base
   }
   if (error instanceof Error) return error.message
   return String(error)

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/ivancarlosti/up/internal/models"
@@ -23,6 +24,16 @@ const (
 	// heartbeatDetailChunk bounds the IN list of the detail lookup of the
 	// transition heartbeats.
 	heartbeatDetailChunk = 500
+	// maxFailureDetailChecks bounds the failed checks the report streams to
+	// group the failure messages of its incidents. Beyond this the outages are
+	// already described by their start/recovery transitions and the summary,
+	// and reading every message row would make the report unresponsive.
+	maxFailureDetailChecks = 50000
+	// statusRunChunk is how wide a period one status-run query covers. Six
+	// queries for the default 180 day retention keep each window-function pass
+	// bounded instead of materialising the whole history in one temporary
+	// table; the runs of consecutive chunks merge in the builder.
+	statusRunChunk = 30 * 24 * time.Hour
 )
 
 // statusPoint is the light shape of a heartbeat used to detect status changes:
@@ -33,6 +44,18 @@ type statusPoint struct {
 	Status    models.HeartbeatStatus
 	CreatedAt time.Time
 	LatencyMS int64
+}
+
+// statusRun is one consecutive run of heartbeats with the same status, as the
+// database reduces them with the window query of statusRuns. Folding runs
+// instead of individual heartbeats keeps a retention scan from moving millions
+// of rows over the wire just to find a handful of status changes.
+type statusRun struct {
+	Status    models.HeartbeatStatus
+	StartedAt time.Time
+	LastAt    time.Time
+	Checks    int64
+	FirstID   uint
 }
 
 type heartbeatDetail struct {
@@ -226,6 +249,113 @@ func (b *statusHistoryBuilder) add(point statusPoint) {
 	b.prevChecks = 1
 }
 
+// observeTimelineRange paints every slot touched by a run. The builder's
+// point entry point calls observeTimeline for each heartbeat; the runs entry
+// point covers the span of the run in one step.
+func (b *statusHistoryBuilder) observeTimelineRange(start, last time.Time, status models.HeartbeatStatus) {
+	if b.timelineStep <= 0 || b.timeline == nil {
+		return
+	}
+	startIndex := int(start.Sub(b.since) / b.timelineStep)
+	lastIndex := int(last.Sub(b.since) / b.timelineStep)
+	if startIndex < 0 {
+		startIndex = 0
+	}
+	if lastIndex < 0 {
+		lastIndex = 0
+	}
+	if startIndex >= len(b.timeline) {
+		startIndex = len(b.timeline) - 1
+	}
+	if lastIndex >= len(b.timeline) {
+		lastIndex = len(b.timeline) - 1
+	}
+	if lastIndex < startIndex {
+		lastIndex = startIndex
+	}
+	rank := statusRank(status)
+	for i := startIndex; i <= lastIndex; i++ {
+		if rank > b.timelineRanks[i] {
+			b.timelineRanks[i] = rank
+		}
+	}
+}
+
+// addRun folds one consecutive run into the same state machine add() uses for
+// single heartbeats. Pending and maintenance runs still count toward the total
+// checks and the timeline, but never open an up/down transition.
+func (b *statusHistoryBuilder) addRun(run statusRun) {
+	b.hasPoints = true
+	b.summary.Checks += run.Checks
+	b.observeTimelineRange(run.StartedAt, run.LastAt, run.Status)
+
+	if run.Status != models.StatusUp && run.Status != models.StatusDown {
+		return
+	}
+	if !b.hasStatus {
+		b.hasStatus = true
+		b.prevStatus = run.Status
+		b.prevSince = run.StartedAt
+		b.prevChecks = run.Checks
+		if run.Status == models.StatusDown {
+			b.incidents = append(b.incidents, builtIncident{
+				incident: models.MonitorIncident{
+					StartedAt:    run.StartedAt,
+					Ongoing:      true,
+					FailedChecks: run.Checks,
+				},
+				startHeartbeatID: run.FirstID,
+			})
+			b.openIncident = len(b.incidents) - 1
+		}
+		return
+	}
+	if run.Status == b.prevStatus {
+		b.prevChecks += run.Checks
+		if run.Status == models.StatusDown && b.openIncident >= 0 {
+			b.incidents[b.openIncident].incident.FailedChecks += run.Checks
+		}
+		return
+	}
+
+	b.transitions = append(b.transitions, builtTransition{
+		transition: models.StatusTransition{
+			From:            b.prevStatus.String(),
+			To:              run.Status.String(),
+			At:              run.StartedAt,
+			PreviousSince:   b.prevSince,
+			DurationSeconds: elapsedSeconds(b.prevSince, run.StartedAt),
+			Checks:          b.prevChecks,
+		},
+		heartbeatID: run.FirstID,
+	})
+	switch {
+	case b.prevStatus == models.StatusUp && run.Status == models.StatusDown:
+		b.incidents = append(b.incidents, builtIncident{
+			incident: models.MonitorIncident{
+				StartedAt:    run.StartedAt,
+				Ongoing:      true,
+				FailedChecks: run.Checks,
+			},
+			startHeartbeatID: run.FirstID,
+		})
+		b.openIncident = len(b.incidents) - 1
+	case b.prevStatus == models.StatusDown && run.Status == models.StatusUp && b.openIncident >= 0:
+		incident := &b.incidents[b.openIncident]
+		recovered := run.StartedAt
+		incident.incident.RecoveredAt = &recovered
+		incident.incident.Ongoing = false
+		incident.incident.DurationSeconds = elapsedSeconds(incident.incident.StartedAt, recovered)
+		incident.recoveryHeartbeatID = run.FirstID
+		b.completedDurationSum += incident.incident.DurationSeconds
+		b.completedIncidents++
+		b.openIncident = -1
+	}
+	b.prevStatus = run.Status
+	b.prevSince = run.StartedAt
+	b.prevChecks = run.Checks
+}
+
 func elapsedSeconds(start, end time.Time) int64 {
 	seconds := int64(end.Sub(start).Seconds())
 	if seconds < 0 {
@@ -408,61 +538,28 @@ func (s *StatsService) statusHistory(ctx context.Context, monitorID uint, since,
 	until = queryTime(until)
 	builder := newStatusHistoryBuilder(since, until)
 
-	// The ORDER BY deliberately leaves out the id tie-break: idx_hb_stats is
-	// (monitor_id, created_at, status, latency_ms, id), so ordering by created_at
-	// alone streams straight from the covering index. Adding id forced a
-	// filesort over the whole retention (millions of rows on high-frequency
-	// monitors) before the first row reached Go, which hit the driver read
-	// timeout and failed the report with a 500.
-	query := `
-		SELECT id, status, created_at, latency_ms
-		FROM heartbeats
-		WHERE monitor_id = ? AND created_at >= ? AND created_at <= ?
-		ORDER BY created_at ASC`
-	rows, err := s.db.WithContext(ctx).Raw(query, monitorID, since, until).Rows()
-	if err != nil {
-		return nil, fmt.Errorf("reading the heartbeat history: %w", err)
-	}
-	for rows.Next() {
-		var (
-			point     statusPoint
-			status    int
-			createdAt sql.NullTime
-			latency   sql.NullInt64
-		)
-		if err := rows.Scan(&point.ID, &status, &createdAt, &latency); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scanning the heartbeat history: %w", err)
+	if err := s.scanStatusRuns(ctx, monitorID, since, until, builder); err != nil {
+		// Window functions exist on MariaDB 10.2+ and MySQL 8+. A deployment on
+		// an older engine still gets the report from the chunk-friendly
+		// heartbeat scan below (the SQL error 1064 is the syntax refusal).
+		if !strings.Contains(err.Error(), "1064") {
+			return nil, err
 		}
-		if !createdAt.Valid {
-			continue
+		if fallbackErr := s.scanStatusPoints(ctx, monitorID, since, until, builder); fallbackErr != nil {
+			return nil, fallbackErr
 		}
-		point.Status = models.HeartbeatStatus(status)
-		point.CreatedAt = createdAt.Time
-		// latency_ms is nullable in the schema (older rows and some legacy
-		// imports carry NULL): a direct Scan into int64 used to fail the whole
-		// report on such a row.
-		point.LatencyMS = latency.Int64
-		builder.add(point)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return nil, fmt.Errorf("reading the heartbeat history: %w", err)
-	}
-	if err := rows.Close(); err != nil {
-		return nil, fmt.Errorf("closing the heartbeat history: %w", err)
 	}
 
 	built := builder.finish()
-	details, err := s.heartbeatDetails(ctx, built.detailIDs())
-	if err != nil {
-		return nil, err
+	// The transition messages and the failure breakdown are supplementary: if a
+	// detail lookup fails (a timeout on a huge outage, for instance) the report
+	// still contains the complete summary, timeline and transitions instead of
+	// failing the whole export.
+	if details, err := s.heartbeatDetails(ctx, built.detailIDs()); err == nil {
+		applyHeartbeatDetails(&built, details)
 	}
-	applyHeartbeatDetails(&built, details)
-	if withFailures && len(built.incidents) > 0 {
-		if err := s.attachIncidentFailures(ctx, monitorID, since, until, built.incidents); err != nil {
-			return nil, err
-		}
+	if withFailures && len(built.incidents) > 0 && built.summary.FailedChecks <= maxFailureDetailChecks {
+		_ = s.attachIncidentFailures(ctx, monitorID, since, until, built.incidents)
 	}
 
 	transitions := make([]models.StatusTransition, len(built.transitions))
@@ -483,6 +580,111 @@ func (s *StatsService) statusHistory(ctx context.Context, monitorID uint, since,
 		Incidents:     incidents,
 		Timeline:      built.timeline,
 	}, nil
+}
+
+// scanStatusRuns reads the consecutive status runs of the period. The window
+// query groups every island of equal status in the database and returns one
+// row per run, so even a monitor that stores millions of heartbeats in the
+// retention sends only its actual status changes to Go.
+func (s *StatsService) scanStatusRuns(ctx context.Context, monitorID uint, since, until time.Time, builder *statusHistoryBuilder) error {
+	const queryTemplate = `
+		SELECT status,
+		       MIN(created_at) AS started_at,
+		       MAX(created_at) AS last_at,
+		       COUNT(*)        AS checks,
+		       MIN(id)         AS first_id
+		FROM (
+			SELECT id, status, created_at,
+			       ROW_NUMBER() OVER (ORDER BY created_at, status) -
+			       ROW_NUMBER() OVER (PARTITION BY status ORDER BY created_at, status) AS island
+			FROM heartbeats
+			WHERE monitor_id = ? AND created_at >= ? AND created_at %s ?
+		) numbered
+		GROUP BY status, island
+		ORDER BY started_at ASC`
+	for chunkStart := since; chunkStart.Before(until); {
+		chunkEnd := chunkStart.Add(statusRunChunk)
+		operator := "<"
+		if !chunkEnd.Before(until) {
+			chunkEnd = until
+			// The last chunk keeps the upper bound inclusive, matching the
+			// report period until the millisecond it was generated.
+			operator = "<="
+		}
+		query := fmt.Sprintf(queryTemplate, operator)
+		rows, err := s.db.WithContext(ctx).Raw(query, monitorID, chunkStart, chunkEnd).Rows()
+		if err != nil {
+			if strings.Contains(err.Error(), "1064") {
+				return err
+			}
+			return fmt.Errorf("reading the status runs: %w", err)
+		}
+		for rows.Next() {
+			var (
+				run       statusRun
+				status    int
+				startedAt sql.NullTime
+				lastAt    sql.NullTime
+			)
+			if err := rows.Scan(&status, &startedAt, &lastAt, &run.Checks, &run.FirstID); err != nil {
+				rows.Close()
+				return fmt.Errorf("scanning the status runs: %w", err)
+			}
+			if !startedAt.Valid || !lastAt.Valid {
+				continue
+			}
+			run.Status = models.HeartbeatStatus(status)
+			run.StartedAt = startedAt.Time
+			run.LastAt = lastAt.Time
+			builder.addRun(run)
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fmt.Errorf("reading the status runs: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("closing the status runs: %w", err)
+		}
+		chunkStart = chunkEnd
+	}
+	return nil
+}
+
+// scanStatusPoints is the portable fallback of scanStatusRuns: it streams the
+// heartbeats in index order (monitor_id, created_at) and folds them one by one.
+func (s *StatsService) scanStatusPoints(ctx context.Context, monitorID uint, since, until time.Time, builder *statusHistoryBuilder) error {
+	query := `
+		SELECT id, status, created_at, latency_ms
+		FROM heartbeats
+		WHERE monitor_id = ? AND created_at >= ? AND created_at <= ?
+		ORDER BY created_at ASC`
+	rows, err := s.db.WithContext(ctx).Raw(query, monitorID, since, until).Rows()
+	if err != nil {
+		return fmt.Errorf("reading the heartbeat history: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			point     statusPoint
+			status    int
+			createdAt sql.NullTime
+			latency   sql.NullInt64
+		)
+		if err := rows.Scan(&point.ID, &status, &createdAt, &latency); err != nil {
+			return fmt.Errorf("scanning the heartbeat history: %w", err)
+		}
+		if !createdAt.Valid {
+			continue
+		}
+		point.Status = models.HeartbeatStatus(status)
+		point.CreatedAt = createdAt.Time
+		point.LatencyMS = latency.Int64
+		builder.add(point)
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("reading the heartbeat history: %w", err)
+	}
+	return nil
 }
 
 func (s *StatsService) heartbeatDetails(ctx context.Context, ids []uint) (map[uint]heartbeatDetail, error) {

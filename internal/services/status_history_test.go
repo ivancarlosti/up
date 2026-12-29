@@ -125,3 +125,48 @@ func TestBuildStatusHistoryEmpty(t *testing.T) {
 		t.Errorf("empty summary = %+v", got.summary)
 	}
 }
+
+// TestStatusHistoryBuilderRuns pins the run-based fold the database query feeds:
+// the same sequence of heartbeats reduced to consecutive runs must produce the
+// same transitions, incidents and summary as the one-by-one entry point.
+func TestStatusHistoryBuilderRuns(t *testing.T) {
+	base := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	minute := func(n int) time.Time { return base.Add(time.Duration(n) * time.Minute) }
+	points := []statusPoint{
+		{ID: 1, Status: models.StatusUp, CreatedAt: minute(0)},
+		{ID: 2, Status: models.StatusUp, CreatedAt: minute(1)},
+		{ID: 3, Status: models.StatusDown, CreatedAt: minute(2)},
+		{ID: 4, Status: models.StatusDown, CreatedAt: minute(3)},
+		{ID: 5, Status: models.StatusDown, CreatedAt: minute(4)},
+		{ID: 6, Status: models.StatusUp, CreatedAt: minute(5)},
+		{ID: 7, Status: models.StatusDown, CreatedAt: minute(6)},
+	}
+	fromPoints := buildStatusHistory(points, minute(0), minute(8))
+
+	builder := newStatusHistoryBuilder(minute(0), minute(8))
+	builder.addRun(statusRun{Status: models.StatusUp, StartedAt: minute(0), LastAt: minute(1), Checks: 2, FirstID: 1})
+	builder.addRun(statusRun{Status: models.StatusDown, StartedAt: minute(2), LastAt: minute(4), Checks: 3, FirstID: 3})
+	builder.addRun(statusRun{Status: models.StatusUp, StartedAt: minute(5), LastAt: minute(5), Checks: 1, FirstID: 6})
+	builder.addRun(statusRun{Status: models.StatusDown, StartedAt: minute(6), LastAt: minute(6), Checks: 1, FirstID: 7})
+	fromRuns := builder.finish()
+
+	if len(fromRuns.transitions) != len(fromPoints.transitions) || len(fromRuns.incidents) != len(fromPoints.incidents) {
+		t.Fatalf("runs produced %d transitions / %d incidents, points %d / %d",
+			len(fromRuns.transitions), len(fromRuns.incidents), len(fromPoints.transitions), len(fromPoints.incidents))
+	}
+	for i := range fromPoints.transitions {
+		if fromRuns.transitions[i].transition != fromPoints.transitions[i].transition ||
+			fromRuns.transitions[i].heartbeatID != fromPoints.transitions[i].heartbeatID {
+			t.Errorf("transition %d differs: runs=%+v points=%+v", i, fromRuns.transitions[i], fromPoints.transitions[i])
+		}
+	}
+	if fromRuns.summary != fromPoints.summary {
+		t.Errorf("summary differs: runs=%+v points=%+v", fromRuns.summary, fromPoints.summary)
+	}
+	if fromRuns.currentStatus != fromPoints.currentStatus ||
+		(fromRuns.currentSince != nil) != (fromPoints.currentSince != nil) ||
+		(fromRuns.currentSince != nil && !fromRuns.currentSince.Equal(*fromPoints.currentSince)) {
+		t.Errorf("current differs: runs=%q/%v points=%q/%v",
+			fromRuns.currentStatus, fromRuns.currentSince, fromPoints.currentStatus, fromPoints.currentSince)
+	}
+}
