@@ -1,3 +1,10 @@
+## [10.22.1](https://github.com/ivancarlosti/up/compare/v10.22.0...v10.22.1) (2026-12-29)
+
+
+### Performance Improvements
+
+* **stats:** drop id tie-break from heartbeat queries to avoid filesort ([2c0218f](https://github.com/ivancarlosti/up/commit/2c0218f81dd65f17f1387428aa112a6a9b5067c8))
+
 # [10.22.0](https://github.com/ivancarlosti/up/compare/v10.21.0...v10.22.0) (2026-12-29)
 
 
