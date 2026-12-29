@@ -71,23 +71,26 @@ func (h *Container) version(c *gin.Context) {
 func (h *Container) publicSettings(c *gin.Context) {
 	captcha := h.Settings.Recaptcha()
 	api.OK(c, gin.H{
-		"app_name":               h.Settings.GetOr(models.SettingAppName, "Up"),
-		"version":                version.Version,
-		"auth_method":            string(h.Cfg.AuthMethod),
-		"auth_enabled":           h.Cfg.AuthEnabled(),
-		"recaptcha_enabled":      captcha.Enabled(),
-		"recaptcha_client_id":    captcha.ClientID,
-		"default_locale":         h.Settings.DefaultLocale(),
-		"default_theme":          h.Settings.DefaultTheme(),
-		"time_format":            h.Settings.TimeFormat(),
-		"uptime_window_hours":    h.Settings.UptimeWindowHours(),
-		"uptime_windows":         models.UptimeWindowHoursAllowed,
-		"supported_locales":      config.SupportedLocales,
-		"supported_themes":       config.SupportedThemes,
-		"supported_time_formats": config.SupportedTimeFormats,
-		"cluster_enabled":        h.Cfg.ClusterEnabled,
-		"node_id":                h.Cfg.NodeID,
-		"node_name":              h.Cfg.NodeName,
+		"app_name":            h.Settings.GetOr(models.SettingAppName, "Up"),
+		"version":             version.Version,
+		"auth_method":         string(h.Cfg.AuthMethod),
+		"auth_enabled":        h.Cfg.AuthEnabled(),
+		"recaptcha_enabled":   captcha.Enabled(),
+		"recaptcha_client_id": captcha.ClientID,
+		"default_locale":      h.Settings.DefaultLocale(),
+		"default_theme":       h.Settings.DefaultTheme(),
+		"time_format":         h.Settings.TimeFormat(),
+		"uptime_window_hours": h.Settings.UptimeWindowHours(),
+		// The heartbeat retention bounds the period of the exported report of a
+		// monitor, so the dashboard needs it next to the uptime window.
+		"heartbeat_retention_days": h.Settings.HeartbeatRetentionDays(),
+		"uptime_windows":           models.UptimeWindowHoursAllowed,
+		"supported_locales":        config.SupportedLocales,
+		"supported_themes":         config.SupportedThemes,
+		"supported_time_formats":   config.SupportedTimeFormats,
+		"cluster_enabled":          h.Cfg.ClusterEnabled,
+		"node_id":                  h.Cfg.NodeID,
+		"node_name":                h.Cfg.NodeName,
 	})
 }
 

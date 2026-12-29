@@ -3,6 +3,7 @@ package handlers
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -323,4 +324,58 @@ func (h *Container) monitorStats(c *gin.Context) {
 		return
 	}
 	api.OK(c, gin.H{"stats": stats, "series": series})
+}
+
+// monitorTransitions returns the up/down changes and incidents of a monitor
+// over the requested window: the detailed history the single monitor page shows
+// instead of the recent checks (which mostly repeat the latest status).
+func (h *Container) monitorTransitions(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	hours := queryInt(c, "hours", 24)
+	history, err := h.Stats.Transitions(c.Request.Context(), id, hours)
+	if err != nil {
+		api.WriteServiceError(c, err)
+		return
+	}
+	api.OK(c, history)
+}
+
+// monitorReport returns the data of the printable report of one monitor for the
+// configured heartbeat retention. A retention of 0 ("never purge") reports the
+// whole stored history of the monitor.
+func (h *Container) monitorReport(c *gin.Context) {
+	id, ok := pathID(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	monitor, err := h.Monitors.Get(ctx, id)
+	if err != nil {
+		api.WriteServiceError(c, err)
+		return
+	}
+	now := time.Now().UTC()
+	retentionDays := h.Settings.HeartbeatRetentionDays()
+	since := now
+	if retentionDays > 0 {
+		since = now.AddDate(0, 0, -retentionDays)
+	} else {
+		oldest, oldestErr := h.Stats.OldestHeartbeat(ctx, id)
+		if oldestErr != nil {
+			api.WriteServiceError(c, oldestErr)
+			return
+		}
+		if oldest != nil {
+			since = *oldest
+		}
+	}
+	report, err := h.Stats.Report(ctx, id, since, now, retentionDays)
+	if err != nil {
+		api.WriteServiceError(c, err)
+		return
+	}
+	api.OK(c, gin.H{"monitor": monitor, "report": report})
 }

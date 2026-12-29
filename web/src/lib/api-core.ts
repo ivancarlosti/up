@@ -17,6 +17,8 @@ import type {
   MonitorGroupCloneOptions,
   MonitorGroupPayload,
   MonitorPayload,
+  MonitorReportResponse,
+  MonitorStatusHistory,
   MonitorTemplate,
   MonitorTemplateCloneOptions,
   MonitorTemplatePayload,
@@ -100,6 +102,11 @@ export const coreApi = {
   monitorHeartbeats: (id: number, query?: Query) => get<Heartbeat[]>(`/api/monitors/${id}/heartbeats`, query),
   monitorStats: (id: number, query?: Query) =>
     get<{ stats: UptimeStats; series: Heartbeat[] }>(`/api/monitors/${id}/stats`, query),
+  /** Up/down transitions and incidents of a monitor over the requested window. */
+  monitorTransitions: (id: number, query?: Query) =>
+    get<MonitorStatusHistory>(`/api/monitors/${id}/transitions`, query),
+  /** Report data of one monitor over the configured heartbeat retention. */
+  monitorReport: (id: number) => get<MonitorReportResponse>(`/api/monitors/${id}/report`),
   cloneMonitor: (id: number, options: MonitorCloneOptions) =>
     post<Monitor>(`/api/monitors/${id}/clone`, options),
 

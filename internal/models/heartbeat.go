@@ -177,17 +177,18 @@ type HeartbeatRollup struct {
 
 // UptimeStats is the aggregation returned by the statistics endpoints.
 type UptimeStats struct {
-	MonitorID uint    `json:"monitor_id"`
-	Hours     int     `json:"hours"`
-	Up        int     `json:"up"`
-	Down      int     `json:"down"`
-	Pending   int     `json:"pending"`
-	Total     int     `json:"total"`
-	Uptime    float64 `json:"uptime"` // percentage, 0-100
-	AvgMS     float64 `json:"avg_ms"`
-	MinMS     int64   `json:"min_ms"`
-	MaxMS     int64   `json:"max_ms"`
-	P95MS     int64   `json:"p95_ms"`
+	MonitorID   uint    `json:"monitor_id"`
+	Hours       int     `json:"hours"`
+	Up          int     `json:"up"`
+	Down        int     `json:"down"`
+	Pending     int     `json:"pending"`
+	Maintenance int     `json:"maintenance"`
+	Total       int     `json:"total"`
+	Uptime      float64 `json:"uptime"` // percentage, 0-100
+	AvgMS       float64 `json:"avg_ms"`
+	MinMS       int64   `json:"min_ms"`
+	MaxMS       int64   `json:"max_ms"`
+	P95MS       int64   `json:"p95_ms"`
 }
 
 // NotificationLog records one delivery attempt (success or failure) so the UI

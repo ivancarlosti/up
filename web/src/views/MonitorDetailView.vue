@@ -2,7 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Pencil, RefreshCw } from '@lucide/vue'
+import { ArrowDownRight, ArrowLeft, ArrowUpRight, FileText, Pencil, RefreshCw } from '@lucide/vue'
 import Badge from '@/components/ui/Badge.vue'
 import Button from '@/components/ui/Button.vue'
 import Card from '@/components/ui/Card.vue'
@@ -14,8 +14,9 @@ import StatusBadge from '@/components/monitors/StatusBadge.vue'
 import { api } from '@/lib/api'
 import { translateError } from '@/lib/errors'
 import { certificateTitle, domainTitle, expiryStateVariant, expiryVariant, lighthouseTitle, lighthouseVariant } from '@/lib/expiry'
-import { formatDateTime, formatLatency, formatScore, formatUptime, formatUptimeWindow, statusColor } from '@/lib/format'
+import { formatDateTime, formatDuration, formatLatency, formatScore, formatUptime, formatUptimeWindow, statusColor } from '@/lib/format'
 import { LIGHTHOUSE_STRATEGY_KEYS, lighthouseResults } from '@/lib/monitor-config'
+import { renderMonitorReport, type ReportTranslator } from '@/lib/monitor-report'
 import { uptimeWindowOptions } from '@/lib/uptime-window'
 import { useAppStore } from '@/stores/app'
 import { useToastStore } from '@/stores/toast'
@@ -25,8 +26,10 @@ import type {
   Monitor,
   MonitorGroup,
   MonitorPayload,
+  MonitorStatusHistory,
   MonitorTemplate,
   Notification,
+  StatusTransition,
   UptimeStats,
 } from '@/lib/types'
 
@@ -39,6 +42,8 @@ const { t, locale } = useI18n()
 const monitor = ref<Monitor | null>(null)
 const stats = ref<UptimeStats | null>(null)
 const heartbeats = ref<Heartbeat[]>([])
+const statusHistory = ref<MonitorStatusHistory | null>(null)
+const exporting = ref(false)
 /**
  * The period the statistics and the bars cover. It starts at the global uptime
  * window (Admin > Settings) and the operator can pick any other offered period.
@@ -140,18 +145,126 @@ function strategyLabel(result: LighthouseResult): string {
 async function load(): Promise<void> {
   loading.value = true
   try {
-    const [detail, statsResponse, list] = await Promise.all([
+    const [detail, statsResponse, list, transitions] = await Promise.all([
       api.monitor(monitorId.value),
       api.monitorStats(monitorId.value, { hours: hours.value, limit: 80 }),
       api.monitorHeartbeats(monitorId.value, { hours: hours.value, limit: 100 }),
+      api.monitorTransitions(monitorId.value, { hours: hours.value }),
     ])
     monitor.value = detail
     stats.value = statsResponse.stats
     heartbeats.value = list
+    statusHistory.value = transitions
   } catch (error) {
     toasts.error(t('common.error'), translateError(error))
   } finally {
     loading.value = false
+  }
+}
+
+/** summary of the transition box, with safe zero defaults while loading. */
+const transitionList = computed<StatusTransition[]>(() => statusHistory.value?.transitions ?? [])
+const transitionSummary = computed(
+  () =>
+    statusHistory.value?.summary ?? {
+      transitions: 0,
+      outages: 0,
+      downtime_seconds: 0,
+      longest_outage_seconds: 0,
+      average_recovery_seconds: 0,
+      failed_checks: 0,
+      checks: 0,
+    },
+)
+
+/** formatSpan renders a duration of seconds, including a clean 0s. */
+function formatSpan(seconds: number): string {
+  if (!seconds || seconds <= 0) return '0s'
+  return formatDuration(seconds)
+}
+
+/** transitionDetail explains what the previous state was before the change. */
+function transitionDetail(transition: StatusTransition): string {
+  if (transition.from === 'down' && transition.to === 'up') {
+    return t('monitorDetail.outageDuration', {
+      duration: formatSpan(transition.duration_seconds),
+      count: transition.checks,
+    })
+  }
+  return t('monitorDetail.previousDuration', {
+    duration: formatSpan(transition.duration_seconds),
+    count: transition.checks,
+  })
+}
+
+/** exportHint describes the retention period the exported report will cover. */
+const exportHint = computed(() => {
+  const days = app.settings?.heartbeat_retention_days ?? 0
+  return days > 0 ? t('monitorDetail.exportReportDays', { days }) : t('monitorDetail.exportReportAll')
+})
+
+function reportFilename(current: Monitor): string {
+  const slug = current.name.replace(/[^a-zA-Z0-9._-]+/g, '-').replace(/^-+|-+$/g, '') || 'monitor'
+  return `up-report-${current.id}-${slug}.html`
+}
+
+/** downloadReportHTML falls back to a file download when a popup is blocked. */
+function downloadReportHTML(html: string, filename: string): void {
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+/**
+ * exportReport opens the printed-ready report of this monitor in a new tab. The
+ * period is the configured heartbeat retention (all stored history when the
+ * policy is 0 = never purge). The window is opened synchronously so the browser
+ * does not treat it as a popup after the API call.
+ */
+async function exportReport(): Promise<void> {
+  if (!monitor.value || exporting.value) return
+  exporting.value = true
+  const popup = window.open('', '_blank')
+  if (popup) {
+    popup.document.open()
+    popup.document.write(
+      '<!doctype html><html><head><meta charset="utf-8"><title></title></head><body style="margin:0;padding:24px;font-family:system-ui,sans-serif;color:#6b7280;font-size:13px"><p id="report-loading"></p></body></html>',
+    )
+    popup.document.close()
+    popup.document.title = t('monitorDetail.exporting')
+    const loading = popup.document.getElementById('report-loading')
+    if (loading) loading.textContent = t('monitorDetail.exporting')
+  }
+  try {
+    const response = await api.monitorReport(monitorId.value)
+    const translate: ReportTranslator = (key, params) => t(key, params ?? {}) as string
+    const html = renderMonitorReport(response, {
+      t: translate,
+      locale: locale.value,
+      appName: app.appName,
+      version: app.settings?.version ?? '',
+      dir: document.documentElement.dir === 'rtl' ? 'rtl' : 'ltr',
+    })
+    if (popup && !popup.closed) {
+      popup.document.open()
+      popup.document.write(html)
+      popup.document.close()
+      toasts.success(t('monitorDetail.reportOpened'))
+    } else {
+      downloadReportHTML(html, reportFilename(monitor.value))
+      toasts.info(t('monitorDetail.reportDownloaded'))
+    }
+  } catch (error) {
+    popup?.close()
+    toasts.error(t('common.error'), translateError(error))
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -292,8 +405,12 @@ watch(hours, load)
           <template v-else>{{ t('lighthouse.runFailed') }}</template>
         </Badge>
       </RouterLink>
-      <div class="ms-auto flex items-center gap-2">
+      <div class="ms-auto flex flex-wrap items-center gap-2">
         <Select v-model="windowValue" :options="windowOptions" class="w-24" :aria-label="t('common.uptime')" />
+        <Button variant="outline" size="sm" :loading="exporting" :title="exportHint" @click="exportReport">
+          <FileText class="h-3.5 w-3.5" aria-hidden="true" />
+          {{ t('monitorDetail.exportReport') }}
+        </Button>
         <Button variant="outline" size="sm" @click="openEdit">
           <Pencil class="h-3.5 w-3.5" aria-hidden="true" />
           {{ t('common.edit') }}
@@ -404,6 +521,92 @@ watch(hours, load)
           </div>
         </template>
       </div>
+    </Card>
+
+    <Card :title="t('monitorDetail.transitions')" :description="t('monitorDetail.transitionsDescription')">
+      <template #actions>
+        <span v-if="statusHistory?.current_status" class="inline-flex items-center gap-2 text-[11px] text-muted-foreground">
+          <span class="h-2 w-2 rounded-full" :class="statusColor(statusHistory.current_status)" />
+          <span v-if="statusHistory.current_since">
+            {{ t('monitorDetail.currentSince', { status: t(`status.${statusHistory.current_status}`), time: formatDateTime(statusHistory.current_since, locale) }) }}
+          </span>
+        </span>
+      </template>
+
+      <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div class="rounded-lg border border-border bg-muted/30 px-4 py-3">
+          <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            {{ t('monitorDetail.outages') }}
+          </p>
+          <p class="mt-1.5 text-xl font-semibold leading-none tabular-nums">{{ transitionSummary.outages }}</p>
+          <p class="mt-1.5 text-[11px] text-muted-foreground">
+            {{ t('monitorDetail.failedChecks', { count: transitionSummary.failed_checks }) }}
+          </p>
+        </div>
+        <div class="rounded-lg border border-border bg-muted/30 px-4 py-3">
+          <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            {{ t('monitorDetail.downtime') }}
+          </p>
+          <p class="mt-1.5 text-xl font-semibold leading-none tabular-nums">{{ formatSpan(transitionSummary.downtime_seconds) }}</p>
+          <p class="mt-1.5 text-[11px] text-muted-foreground">
+            {{ t('monitorDetail.transitionsCount', { count: transitionSummary.transitions }) }}
+          </p>
+        </div>
+        <div class="rounded-lg border border-border bg-muted/30 px-4 py-3">
+          <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            {{ t('monitorDetail.longestOutage') }}
+          </p>
+          <p class="mt-1.5 text-xl font-semibold leading-none tabular-nums">{{ formatSpan(transitionSummary.longest_outage_seconds) }}</p>
+        </div>
+        <div class="rounded-lg border border-border bg-muted/30 px-4 py-3">
+          <p class="text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+            {{ t('monitorDetail.avgRecovery') }}
+          </p>
+          <p class="mt-1.5 text-xl font-semibold leading-none tabular-nums">{{ formatSpan(transitionSummary.average_recovery_seconds) }}</p>
+        </div>
+      </div>
+
+      <ul v-if="transitionList.length" class="mt-4 flex flex-col divide-y divide-border/60">
+        <li v-for="(transition, index) in transitionList" :key="`${transition.at}-${index}`" class="py-3 first:pt-0 last:pb-0">
+          <div class="flex items-start gap-3">
+            <span
+              class="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full"
+              :class="transition.to === 'down' ? 'bg-status-down/15 text-status-down' : 'bg-status-up/15 text-status-up'"
+            >
+              <ArrowDownRight v-if="transition.to === 'down'" class="h-3.5 w-3.5" aria-hidden="true" />
+              <ArrowUpRight v-else class="h-3.5 w-3.5" aria-hidden="true" />
+            </span>
+            <div class="min-w-0 flex-1">
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <span class="inline-flex items-center gap-1.5 font-medium">
+                  <span class="h-1.5 w-1.5 rounded-full" :class="statusColor(transition.from)" />
+                  {{ t(`status.${transition.from}`) }}
+                </span>
+                <span class="text-muted-foreground" aria-hidden="true">→</span>
+                <span class="inline-flex items-center gap-1.5 font-medium">
+                  <span class="h-1.5 w-1.5 rounded-full" :class="statusColor(transition.to)" />
+                  {{ t(`status.${transition.to}`) }}
+                </span>
+                <span class="text-muted-foreground" aria-hidden="true">·</span>
+                <span class="text-muted-foreground">{{ formatDateTime(transition.at, locale) }}</span>
+              </div>
+              <div class="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                <span>{{ transitionDetail(transition) }}</span>
+                <span class="tabular-nums">{{ formatLatency(transition.latency_ms) }}</span>
+                <span v-if="transition.status_code">HTTP {{ transition.status_code }}</span>
+                <span v-if="transition.node_id">{{ transition.node_id }}</span>
+              </div>
+              <p
+                v-if="transition.message"
+                class="mt-1.5 break-words rounded-md bg-muted/50 px-2 py-1 font-mono text-[11px] text-muted-foreground"
+              >
+                {{ transition.message }}
+              </p>
+            </div>
+          </div>
+        </li>
+      </ul>
+      <p v-else class="mt-4 text-xs text-muted-foreground">{{ t('monitorDetail.noTransitions') }}</p>
     </Card>
 
     <div class="grid gap-5 lg:grid-cols-2">

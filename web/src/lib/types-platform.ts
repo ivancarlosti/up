@@ -389,6 +389,8 @@ export interface PublicSettings {
   max_system_retention_days: number
   /** Global uptime window in hours (24, 168, 336 or 720). */
   uptime_window_hours: number
+  /** Days of heartbeat history kept (0 = never purge); bounds the report export. */
+  heartbeat_retention_days: number
   /** Every window the settings page offers. */
   uptime_windows: number[]
 }

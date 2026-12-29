@@ -12,16 +12,18 @@ import (
 
 // percentile95 samples the up heartbeats of the window and computes the 95th
 // percentile in Go: MySQL and MariaDB have no portable percentile function.
-func (s *StatsService) percentile95(ctx context.Context, monitorID uint, since time.Time) int64 {
+// A zero until leaves the upper bound open (the live window of Window()).
+func (s *StatsService) percentile95(ctx context.Context, monitorID uint, since, until time.Time) int64 {
 	const sampleSize = 500
 	since = queryTime(since)
-	var latencies []int64
-	if err := s.db.WithContext(ctx).
+	query := s.db.WithContext(ctx).
 		Model(&models.Heartbeat{}).
-		Where("monitor_id = ? AND status = ? AND created_at >= ?", monitorID, models.StatusUp, since).
-		Order("created_at DESC").
-		Limit(sampleSize).
-		Pluck("latency_ms", &latencies).Error; err != nil || len(latencies) == 0 {
+		Where("monitor_id = ? AND status = ? AND created_at >= ?", monitorID, models.StatusUp, since)
+	if !until.IsZero() {
+		query = query.Where("created_at <= ?", queryTime(until))
+	}
+	var latencies []int64
+	if err := query.Order("created_at DESC").Limit(sampleSize).Pluck("latency_ms", &latencies).Error; err != nil || len(latencies) == 0 {
 		return 0
 	}
 	// Insertion sort is fine for the small sample window used here.

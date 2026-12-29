@@ -212,6 +212,95 @@ export interface HeartbeatSummary {
   node_id?: string
 }
 
+/** One up<->down change observed in the heartbeat history of a monitor. */
+export interface StatusTransition {
+  from: HeartbeatStatus
+  to: HeartbeatStatus
+  at: string
+  previous_since: string
+  /** How long the previous status lasted (the outage length on down -> up). */
+  duration_seconds: number
+  /** Number of checks of the previous status in that run (failed checks on down -> up). */
+  checks: number
+  latency_ms: number
+  status_code: number
+  message: string
+  node_id?: string
+}
+
+/** Failed checks of one incident grouped by message and status code. */
+export interface IncidentFailure {
+  message: string
+  status_code: number
+  count: number
+  first_at: string
+  last_at: string
+}
+
+/** One down period: from the first failed check until recovery (or the period end). */
+export interface MonitorIncident {
+  started_at: string
+  recovered_at: string | null
+  duration_seconds: number
+  ongoing: boolean
+  failed_checks: number
+  latency_ms: number
+  status_code: number
+  message: string
+  node_id?: string
+  recovery_latency_ms?: number
+  recovery_status_code?: number
+  recovery_message?: string
+  recovery_node_id?: string
+  failures?: IncidentFailure[]
+}
+
+export interface TransitionSummary {
+  transitions: number
+  outages: number
+  downtime_seconds: number
+  longest_outage_seconds: number
+  average_recovery_seconds: number
+  failed_checks: number
+  checks: number
+}
+
+export interface ReportTimelineSlot {
+  start: string
+  end: string
+  status: HeartbeatStatus | ''
+}
+
+export interface MonitorStatusHistory {
+  hours?: number
+  since: string
+  until: string
+  current_status: HeartbeatStatus | ''
+  current_since: string | null
+  summary: TransitionSummary
+  transitions: StatusTransition[]
+  incidents: MonitorIncident[]
+  timeline?: ReportTimelineSlot[]
+}
+
+export interface MonitorReport {
+  retention_days: number
+  since: string
+  until: string
+  stats: UptimeStats
+  current_status: HeartbeatStatus | ''
+  current_since: string | null
+  summary: TransitionSummary
+  transitions: StatusTransition[]
+  incidents: MonitorIncident[]
+  timeline: ReportTimelineSlot[]
+}
+
+export interface MonitorReportResponse {
+  monitor: Monitor
+  report: MonitorReport
+}
+
 export interface NodeVote {
   node_id: string
   node_name: string
@@ -584,6 +673,7 @@ export interface UptimeStats {
   up: number
   down: number
   pending: number
+  maintenance?: number
   total: number
   uptime: number
   avg_ms: number

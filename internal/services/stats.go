@@ -663,40 +663,68 @@ func (s *StatsService) historyBoundaryHeartbeats(ctx context.Context, monitorIDs
 
 // Window returns the statistics of a single monitor for the last N hours.
 func (s *StatsService) Window(ctx context.Context, monitorID uint, hours int) (*models.UptimeStats, error) {
-	since := queryTime(time.Now().UTC().Add(-time.Duration(hours) * time.Hour))
+	since := time.Now().UTC().Add(-time.Duration(hours) * time.Hour)
+	return s.windowRange(ctx, monitorID, hours, since, time.Time{})
+}
+
+// WindowRange returns the statistics of a single monitor over [since, until].
+// It is the arbitrary period the report export needs (the configured heartbeat
+// retention, which is not one of the fixed uptime windows).
+func (s *StatsService) WindowRange(ctx context.Context, monitorID uint, since, until time.Time) (*models.UptimeStats, error) {
+	hours := int(until.Sub(since).Hours())
+	if hours < 0 {
+		hours = 0
+	}
+	return s.windowRange(ctx, monitorID, hours, since, until)
+}
+
+// windowRange computes the statistics of a monitor over a time range. A zero
+// until leaves the upper bound open, which is what Window() always did.
+func (s *StatsService) windowRange(ctx context.Context, monitorID uint, hours int, since, until time.Time) (*models.UptimeStats, error) {
+	since = queryTime(since)
 
 	type aggRow struct {
-		Up      int64    `gorm:"column:up"`
-		Down    int64    `gorm:"column:down"`
-		Pending int64    `gorm:"column:pending"`
-		Total   int64    `gorm:"column:total"`
-		AvgMS   *float64 `gorm:"column:avg_ms"`
-		MinMS   *int64   `gorm:"column:min_ms"`
-		MaxMS   *int64   `gorm:"column:max_ms"`
+		Up          int64    `gorm:"column:up"`
+		Down        int64    `gorm:"column:down"`
+		Pending     int64    `gorm:"column:pending"`
+		Maintenance int64    `gorm:"column:maintenance"`
+		Total       int64    `gorm:"column:total"`
+		AvgMS       *float64 `gorm:"column:avg_ms"`
+		MinMS       *int64   `gorm:"column:min_ms"`
+		MaxMS       *int64   `gorm:"column:max_ms"`
 	}
 	query := `
 		SELECT SUM(CASE WHEN status = 1 THEN 1 ELSE 0 END)      AS up,
 		       SUM(CASE WHEN status = 0 THEN 1 ELSE 0 END)      AS down,
 		       SUM(CASE WHEN status = 2 THEN 1 ELSE 0 END)      AS pending,
+		       SUM(CASE WHEN status = 3 THEN 1 ELSE 0 END)      AS maintenance,
 		       COUNT(*)                                         AS total,
 		       AVG(CASE WHEN status = 1 THEN latency_ms END)    AS avg_ms,
 		       MIN(latency_ms)                                  AS min_ms,
 		       MAX(latency_ms)                                  AS max_ms
 		FROM heartbeats
 		WHERE monitor_id = ? AND created_at >= ?`
+	args := []any{monitorID, since}
+	untilBound := time.Time{}
+	if !until.IsZero() {
+		untilBound = queryTime(until)
+		query += " AND created_at <= ?"
+		args = append(args, untilBound)
+	}
 
 	var row aggRow
-	if err := s.db.WithContext(ctx).Raw(query, monitorID, since).Scan(&row).Error; err != nil {
+	if err := s.db.WithContext(ctx).Raw(query, args...).Scan(&row).Error; err != nil {
 		return nil, fmt.Errorf("computing statistics: %w", err)
 	}
 
 	stats := &models.UptimeStats{
-		MonitorID: monitorID,
-		Hours:     hours,
-		Up:        int(row.Up),
-		Down:      int(row.Down),
-		Pending:   int(row.Pending),
-		Total:     int(row.Total),
+		MonitorID:   monitorID,
+		Hours:       hours,
+		Up:          int(row.Up),
+		Down:        int(row.Down),
+		Pending:     int(row.Pending),
+		Maintenance: int(row.Maintenance),
+		Total:       int(row.Total),
 	}
 	stats.Uptime = percentage(row.Up, row.Total)
 	if row.AvgMS != nil {
@@ -708,7 +736,7 @@ func (s *StatsService) Window(ctx context.Context, monitorID uint, hours int) (*
 	if row.MaxMS != nil {
 		stats.MaxMS = *row.MaxMS
 	}
-	stats.P95MS = s.percentile95(ctx, monitorID, since)
+	stats.P95MS = s.percentile95(ctx, monitorID, since, untilBound)
 	return stats, nil
 }
 

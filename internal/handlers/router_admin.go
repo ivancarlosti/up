@@ -34,6 +34,8 @@ func (h *Container) registerAdmin(engine *gin.Engine) {
 	monitors.POST("/:id/check", h.checkMonitor)
 	monitors.GET("/:id/heartbeats", h.monitorHeartbeats)
 	monitors.GET("/:id/stats", h.monitorStats)
+	monitors.GET("/:id/transitions", h.monitorTransitions)
+	monitors.GET("/:id/report", h.monitorReport)
 
 	groups := admin.Group("/monitor-groups")
 	groups.GET("", h.listMonitorGroups)
