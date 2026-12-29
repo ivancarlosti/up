@@ -337,6 +337,9 @@ func (h *Container) monitorTransitions(c *gin.Context) {
 	hours := queryInt(c, "hours", 24)
 	history, err := h.Stats.Transitions(c.Request.Context(), id, hours)
 	if err != nil {
+		if h.Log != nil {
+			h.Log.Error("could not load the monitor transitions", "monitor_id", id, "error", err)
+		}
 		api.WriteServiceError(c, err)
 		return
 	}
@@ -374,6 +377,10 @@ func (h *Container) monitorReport(c *gin.Context) {
 	}
 	report, err := h.Stats.Report(ctx, id, since, now, retentionDays)
 	if err != nil {
+		if h.Log != nil {
+			h.Log.Error("could not build the monitor report",
+				"monitor_id", id, "retention_days", retentionDays, "since", since, "error", err)
+		}
 		api.WriteServiceError(c, err)
 		return
 	}

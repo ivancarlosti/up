@@ -408,11 +408,17 @@ func (s *StatsService) statusHistory(ctx context.Context, monitorID uint, since,
 	until = queryTime(until)
 	builder := newStatusHistoryBuilder(since, until)
 
+	// The ORDER BY deliberately leaves out the id tie-break: idx_hb_stats is
+	// (monitor_id, created_at, status, latency_ms, id), so ordering by created_at
+	// alone streams straight from the covering index. Adding id forced a
+	// filesort over the whole retention (millions of rows on high-frequency
+	// monitors) before the first row reached Go, which hit the driver read
+	// timeout and failed the report with a 500.
 	query := `
 		SELECT id, status, created_at, latency_ms
 		FROM heartbeats
 		WHERE monitor_id = ? AND created_at >= ? AND created_at <= ?
-		ORDER BY created_at ASC, id ASC`
+		ORDER BY created_at ASC`
 	rows, err := s.db.WithContext(ctx).Raw(query, monitorID, since, until).Rows()
 	if err != nil {
 		return nil, fmt.Errorf("reading the heartbeat history: %w", err)
@@ -513,11 +519,13 @@ type failureAccumulator struct {
 // attachIncidentFailures streams the down heartbeats of the period and folds
 // them into the incident they belong to, grouping by message and status code.
 func (s *StatsService) attachIncidentFailures(ctx context.Context, monitorID uint, since, until time.Time, incidents []builtIncident) error {
+	// Same index order as statusHistory: no id tie-break, so the query walks
+	// idx_hb_stats in order instead of sorting the failed checks of the period.
 	query := `
 		SELECT created_at, status_code, message
 		FROM heartbeats
 		WHERE monitor_id = ? AND created_at >= ? AND created_at <= ? AND status = ?
-		ORDER BY created_at ASC, id ASC`
+		ORDER BY created_at ASC`
 	rows, err := s.db.WithContext(ctx).Raw(query, monitorID, since, until, int(models.StatusDown)).Rows()
 	if err != nil {
 		return fmt.Errorf("reading the failed checks: %w", err)
