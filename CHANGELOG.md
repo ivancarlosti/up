@@ -1,3 +1,10 @@
+# [10.22.0](https://github.com/ivancarlosti/up/compare/v10.21.0...v10.22.0) (2026-12-29)
+
+
+### Features
+
+* **monitors:** add status history and printable report export ([de56271](https://github.com/ivancarlosti/up/commit/de5627127c2a2e7325c008e0296a6bf5a454f37e))
+
 # [10.21.0](https://github.com/ivancarlosti/up/compare/v10.20.0...v10.21.0) (2026-12-26)
 
 
